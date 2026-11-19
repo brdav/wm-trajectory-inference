@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from natix_reality.ego.odometry.geometry import invert_se3, unproject_depth_maps
+from natix_reality.ego.odometry.geometry import depth_to_camera_points, invert_se3
 
 
 def random_pose(rng):
@@ -25,21 +25,19 @@ def test_invert_se3_accepts_4x4_and_3x4():
     np.testing.assert_array_equal(invert_se3(pose), invert_se3(full))
 
 
-def test_unproject_with_identity_pose_gives_camera_coordinates():
+def test_camera_points_follow_the_pinhole_model():
     depth = np.full((1, 4, 6, 1), 2.0, dtype=np.float32)
     intrinsics = np.array([[[3.0, 0, 2.5], [0, 3.0, 1.5], [0, 0, 1]]], dtype=np.float32)
-    extrinsics = np.hstack([np.eye(3), np.zeros((3, 1))])[None].astype(np.float32)
-    points = unproject_depth_maps(depth, extrinsics, intrinsics)
-    assert points.shape == (1, 4, 6, 3)
+    points = depth_to_camera_points(depth, intrinsics)
+    assert points.shape == (1, 4, 6, 3) and points.dtype == np.float32
     np.testing.assert_allclose(points[0, 1, 2], [(2 - 2.5) * 2 / 3, (1 - 1.5) * 2 / 3, 2.0], rtol=1e-6)
 
 
-def test_unproject_moves_points_to_the_world_frame():
-    depth = np.full((1, 2, 2, 1), 1.0, dtype=np.float32)
-    intrinsics = np.array([[[1.0, 0, 0], [0, 1.0, 0], [0, 0, 1]]], dtype=np.float32)
-    shift = np.hstack([np.eye(3), [[0], [0], [5.0]]])[None].astype(np.float32)  # world-to-camera: z + 5
-    points = unproject_depth_maps(depth, shift, intrinsics)
-    np.testing.assert_allclose(points[0, 0, 0], [0.0, 0.0, 1.0 - 5.0], atol=1e-6)
+def test_camera_points_accept_depth_without_channel_axis():
+    depth = np.random.default_rng(0).uniform(1, 5, size=(2, 3, 5)).astype(np.float32)
+    intrinsics = np.tile(np.array([[2.0, 0, 2.0], [0, 2.0, 1.0], [0, 0, 1]], dtype=np.float32), (2, 1, 1))
+    np.testing.assert_array_equal(depth_to_camera_points(depth, intrinsics),
+                                  depth_to_camera_points(depth[..., None], intrinsics))
 
 
 class FakeSubmap:

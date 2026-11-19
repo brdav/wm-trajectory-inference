@@ -7,7 +7,7 @@ from termcolor import colored
 
 from natix_reality.ego.odometry import da3_ray_pose_patch
 from natix_reality.ego.odometry.frame_overlap import FrameTracker
-from natix_reality.ego.odometry.geometry import Accumulator, invert_se3, unproject_depth_maps
+from natix_reality.ego.odometry.geometry import Accumulator, depth_to_camera_points, invert_se3
 from natix_reality.ego.odometry.graph import PoseGraph
 from natix_reality.ego.odometry.loop_closure import ImageRetrieval
 from natix_reality.ego.odometry.map import GraphMap
@@ -170,7 +170,7 @@ class Solver:
         depth_map = pred_dict["depth"]  # (S, H, W, 1)
         conf = pred_dict["depth_conf"]  # (S, H, W)
 
-        world_points = unproject_depth_maps(depth_map, extrinsics_cam, intrinsics_cam)
+        points_cam = depth_to_camera_points(depth_map, intrinsics_cam)
 
         colors = (images.transpose(0, 2, 3, 1) * 255).astype(np.uint8)  # (S, H, W, 3)
         cam_to_world = invert_se3(extrinsics_cam)  # (S, 4, 4)
@@ -187,7 +187,7 @@ class Solver:
             frame_id_prev = self.map.get_latest_submap(ignore_loop_closure_submaps=True).get_last_non_loop_frame_index()
 
         self.current_working_submap.add_all_poses(world_to_cam)
-        self.current_working_submap.add_all_points(world_points, colors, conf, self.init_conf_threshold, K_4x4)
+        self.current_working_submap.add_all_points(points_cam, colors, conf, self.init_conf_threshold, K_4x4)
         self.current_working_submap.set_conf_masks(conf)
         self.map.add_submap(self.current_working_submap)
 
@@ -205,7 +205,7 @@ class Solver:
             depth_map_lc = pred_dict["depth_lc"]  # (2, H, W, 1)
             conf_lc = pred_dict["depth_conf_lc"]  # (2, H, W)
 
-            world_points_lc = unproject_depth_maps(depth_map_lc, pred_dict["extrinsic_lc"], pred_dict["intrinsic_lc"])
+            points_cam_lc = depth_to_camera_points(depth_map_lc, pred_dict["intrinsic_lc"])
 
             lc_submap_num = (self.map.get_largest_key()
                              + self.map.get_latest_submap().get_last_non_loop_frame_index() + 1)
@@ -218,7 +218,7 @@ class Solver:
 
             lc_submap.add_all_poses(world_to_cam_lc)
             lc_colors = (np.transpose(pred_dict["frames_lc"].cpu().numpy(), (0, 2, 3, 1)) * 255).astype(np.uint8)
-            lc_submap.add_all_points(world_points_lc, lc_colors, conf_lc, self.init_conf_threshold, K_4x4_lc)
+            lc_submap.add_all_points(points_cam_lc, lc_colors, conf_lc, self.init_conf_threshold, K_4x4_lc)
             lc_submap.set_conf_masks(conf_lc)
             self.map.add_submap(lc_submap)
 
