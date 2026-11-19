@@ -296,7 +296,7 @@ def main():
     ap.add_argument("--n_frames", type=int, default=50, help="Keyframes per recording to compare depth on")
     ap.add_argument("--pcd_stride", type=int, default=3, help="Use every Nth point of the dense cloud")
     ap.add_argument("--metric_checkpoint", default="depth-anything/DA3METRIC-LARGE")
-    ap.add_argument("--scratch_dir", default="/dev/shm/vggt_slam_metric_scale",
+    ap.add_argument("--scratch_dir", default="/dev/shm/natix_reality_depth_scale",
                     help="Node-local scratch for frames and the temporary dense point cloud (~0.5 GB per recording)")
     args = ap.parse_args()
 

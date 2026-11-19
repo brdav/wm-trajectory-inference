@@ -423,7 +423,7 @@ def build_arg_parser():
     p.add_argument("--ffmpeg_threads", type=int, default=0, help="ffmpeg -threads for decoding (0 = auto)")
     p.add_argument("--keep_frames", action="store_true",
                    help="Keep the extracted frames after a recording's trajectory is saved")
-    p.add_argument("--scratch_dir", default="/dev/shm/vggt_slam_frames",
+    p.add_argument("--scratch_dir", default="/dev/shm/natix_reality_frames",
                    help="Node-local scratch directory for the extracted frames (deliberately not under "
                         "--out_root, see recordings_to_process)")
     p.add_argument("--gps_fusion", action=argparse.BooleanOptionalAction, default=True,
