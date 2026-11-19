@@ -1,7 +1,7 @@
-"""Cross-check, adjudication, pose_source and row normalization (scripts/metric_scale/update_manifest_metric_scale.py). CPU only."""
+"""Cross-check, adjudication, pose_source and row normalization (natix_reality/ego/update_manifest.py). CPU only."""
 import pytest
 
-import update_manifest_metric_scale as U
+from natix_reality.ego import update_manifest as U
 
 
 def depth_record(scale, iqr=0.1, n=50, p25=None, p75=None):

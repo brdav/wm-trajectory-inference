@@ -1,10 +1,8 @@
-from setuptools import setup, find_packages
+from setuptools import find_packages, setup
 
 setup(
-    name='vggt_slam',
-    version='2.0.0',
-    description='VGGT-SLAM (SL(4) feed-forward SLAM), extended with GPS fusion and metric scaling for trajectory inference.',
-    packages=find_packages(include=['vggt_slam', 'vggt_slam.*']),
+    name="natix_reality",
+    version="1.0.0",
+    description="Processing code of NATIX-Reality: ego trajectories, map images, road-topology descriptions and aerial images for driving videos.",
+    packages=find_packages(include=["natix_reality", "natix_reality.*"]),
 )
-
-

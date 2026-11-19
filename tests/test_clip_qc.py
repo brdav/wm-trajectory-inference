@@ -1,4 +1,4 @@
-"""QC routing (scripts/metric_scale/clip_qc.py) on synthetic poses, GPS logs and session zips. CPU only."""
+"""QC routing (natix_reality/ego/quality.py) on synthetic poses, GPS logs and session zips. CPU only."""
 import io
 import zipfile
 from datetime import datetime, timedelta
@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import clip_qc
+from natix_reality.ego import quality as clip_qc
 
 FPS = 10.0
 

@@ -76,7 +76,7 @@ ENV TORCH_CUDA_ARCH_LIST="9.0+PTX"
 # cmake/make/g++/python3-dev/python-is-python3 - build deps for map-matching-2 below (its own
 # CMake fetches and builds every other dependency -- Boost, zlib, libosmium, etc. -- from source,
 # so nothing else is needed at the apt level).
-# osmium-tool - the `osmium` CLI (extract / tags-filter), used by scripts/osm_maps/osm_bev.py's `prepare` to pre-filter
+# osmium-tool - the `osmium` CLI (extract / tags-filter), used by natix_reality/map_images/renderer.py's `prepare` to pre-filter
 # country PBFs; conda-forge has no aarch64 build of it.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
@@ -106,7 +106,7 @@ RUN cd /opt/vggtslam-src \
     # them from requirements.txt would silently replace them with a non-CUDA aarch64 build.
     # open3d comes from the from-source wheel installed above, not PyPI (see top comment).
     # opencv-python is stripped here too -- replaced below by a from-source, CUDA-enabled build
-    # (cudaoptflow/cudaimgproc) so vggt_slam/frame_overlap.py's per-frame keyframe-selection
+    # (cudaoptflow/cudaimgproc) so natix_reality/ego/odometry/frame_overlap.py's per-frame keyframe-selection
     # tracking can run on the GPU's dedicated optical-flow hardware instead of the CPU; pip's
     # opencv-python wheel is CPU-only (no cv2.cuda backend at all, confirmed via
     # cv2.cuda.getCudaEnabledDeviceCount() returning 0 despite the module being importable).
@@ -128,20 +128,20 @@ RUN pip install --no-cache-dir setuptools wheel
 # Extra packages for plotting/analyzing trajectories (geospatial plotting)
 RUN pip install --no-cache-dir pyproj shapely
 
-# osmium (vggt_slam/map_match.py's local OSM-region-extract cropping, GPS fusion): baked in here
+# osmium (natix_reality/ego/gps_osm/map_match.py's local OSM-region-extract cropping, GPS fusion): baked in here
 # instead of pip-installed at the start of every batch_infer.py run -- compute nodes on this
 # cluster hit intermittent pypi.org DNS resolution failures ("Name or service not known") that
 # made that runtime install unreliable, and it added real startup latency to every single job.
 RUN pip install --no-cache-dir osmium
 
 # CUDA-enabled OpenCV (replaces the CPU-only opencv-python wheel stripped from requirements.txt above) so
-# vggt_slam/frame_overlap.py's keyframe-selection tracking can run on the GPU's optical-flow hardware
+# natix_reality/ego/odometry/frame_overlap.py's keyframe-selection tracking can run on the GPU's optical-flow hardware
 # (rationale and profiling: memory/performance-investigations.md).
 #
 # Built in-place (no separate wheel artifact the way open3d's stage produces one -- OpenCV's own
 # CMake install target places the compiled cv2 extension directly into PYTHON3_PACKAGES_PATH) and
 # the source/build tree is removed afterward, matching the map-matching-2 build's own pattern
-# below. BUILD_LIST is deliberately NOT used to trim modules: calib3d (vggt_slam/undistort.py's
+# below. BUILD_LIST is deliberately NOT used to trim modules: calib3d (natix_reality/ego/undistort.py's
 # initUndistortRectifyMap) transitively needs features2d/flann, and video (calcOpticalFlowPyrLK,
 # still used as a fallback/reference) is small enough that trimming it isn't worth the risk of
 # missing a transitive dependency. GUI backends (WITH_GTK/WITH_QT=OFF) are skipped instead --
@@ -190,7 +190,7 @@ RUN git clone --depth 1 --branch ${OPENCV_REF} https://github.com/opencv/opencv.
 
 # map-matching-2 (https://github.com/addy90/map-matching-2): snaps a noisy/predicted GPS track
 # onto real OSM road centerlines before/while it's used as a SLAM fusion prior (see
-# vggt_slam/map_match.py). CLI-only (no Python bindings, no pip package) -- vggt_slam/map_match.py
+# natix_reality/ego/gps_osm/map_match.py). CLI-only (no Python bindings, no pip package) -- natix_reality/ego/gps_osm/map_match.py
 # shells out to the installed `map_matching_2` binary. Its CMake requires >=4.2 (this base image's
 # apt cmake is 3.22, hence the pip-installed one below) and C++20 std::format, which needs GCC
 # 13+ (this base image's g++ is 11.4, which fails with "'format' is not a member of 'std'"); this

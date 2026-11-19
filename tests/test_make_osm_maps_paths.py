@@ -1,10 +1,10 @@
-"""Clip paths and UTM zone of scripts/osm_maps/make_osm_maps.py for real (absolute ids, GPS csv) and synthetic clips."""
+"""Clip paths and UTM zone of natix_reality/map_images/run.py for real (absolute ids, GPS csv) and synthetic clips."""
 import json
 
 import pytest
 
 try:
-    import make_osm_maps as mm
+    from natix_reality.map_images import run as mm
 except Exception as e:                      # heavy deps (cv2, scipy, pyarrow) missing or broken in this env
     pytest.skip(f"make_osm_maps not importable: {e}", allow_module_level=True)
 

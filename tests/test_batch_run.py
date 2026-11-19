@@ -1,4 +1,4 @@
-"""BatchRun's clip feeder (scripts/slam/batch_infer.py): a failing clip selection must end the feed, not hang the run."""
+"""BatchRun's clip feeder (natix_reality/ego/batch.py): a failing clip selection must end the feed, not hang the run."""
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("cv2")
-import batch_infer
+from natix_reality.ego import batch as batch_infer
 
 
 def make_run(clips):

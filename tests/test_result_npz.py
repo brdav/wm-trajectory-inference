@@ -1,8 +1,7 @@
-"""result.npz round trip (vggt_slam/slam_utils.py). CPU only."""
+"""result.npz round trip (natix_reality/ego/results.py). CPU only."""
 import numpy as np
-import pytest
 
-from vggt_slam.slam_utils import load_result_npz, save_result_npz
+from natix_reality.ego.results import load_result_npz, save_result_npz
 
 
 def rot_z(a):

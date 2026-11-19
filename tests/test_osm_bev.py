@@ -1,4 +1,4 @@
-"""Pure helpers of scripts/osm_maps/osm_bev.py. CPU only; pixel-exact regression of the renderer is a GPU-node job
+"""Pure helpers of natix_reality/map_images/renderer.py. CPU only; pixel-exact regression of the renderer is a GPU-node job
 (see tests/compare_results.py for the pipeline equivalent)."""
 import pytest
 
@@ -6,7 +6,7 @@ pytest.importorskip("shapely")
 pytest.importorskip("cv2")
 import numpy as np
 
-import osm_bev as ob
+from natix_reality.map_images import renderer as ob
 
 
 def road(cls="residential", width=0, lanes=0, oneway=0):

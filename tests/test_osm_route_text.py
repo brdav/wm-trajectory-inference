@@ -1,11 +1,11 @@
-"""scripts/osm_maps/osm_route_text.py on a synthetic scene (no map data): ego drives 40 m north along a road."""
+"""natix_reality/road_topology/describe.py on a synthetic scene (no map data): ego drives 40 m north along a road."""
 import pytest
 
 pytest.importorskip("shapely")
 import numpy as np
 import shapely
 
-import osm_route_text as rt
+from natix_reality.road_topology import describe as rt
 
 
 def road(coords, osm_id=1, cls="residential", oneway=0, nl=0, speed=0.0, src=None):
@@ -263,7 +263,7 @@ def test_side_is_only_given_for_controls_clearly_beside_the_path():
 
 
 def test_drive_side_is_stated_and_the_uk_drives_on_the_left():
-    import osm_bev
+    from natix_reality.map_images import renderer as osm_bev
     assert [osm_bev.drive_side(c) for c in ("United Kingdom", "Japan", "Ireland", "Switzerland", "United States_Nevada")] == \
         ["left", "left", "left", "right", "right"]
     main = road([(0, -30), (0, 100)])

@@ -1,7 +1,7 @@
-"""OSM region selection (vggt_slam/regions.py). CPU only."""
+"""OSM region selection (natix_reality/osm/regions.py). CPU only."""
 from pathlib import Path
 
-from vggt_slam import regions
+from natix_reality.osm import regions
 
 
 def write_csv(path, lat, lon):

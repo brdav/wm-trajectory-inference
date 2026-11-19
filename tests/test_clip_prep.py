@@ -1,11 +1,11 @@
-"""Camera metadata lookup of a clip (vggt_slam/clip_prep.py). CPU only."""
+"""Camera metadata lookup of a clip (natix_reality/ego/frames.py). CPU only."""
 import json
 import struct
 
 import pytest
 
 pytest.importorskip("cv2")
-from vggt_slam import clip_prep
+from natix_reality.ego import frames as clip_prep
 
 
 def box(btype, payload):

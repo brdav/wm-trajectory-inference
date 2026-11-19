@@ -12,9 +12,9 @@ Below are the commands used to process Natix:
 
 | Task | Command |
 |---|---|
-| Process every source video in the dataset's sample manifest (self-resubmitting until done, packs the output into session zips at the end) | `sbatch scripts/slam/run_full_dataset.sbatch` |
-| Then: QC, depth-based metric scale for clips without a usable GPS scale, merge into `result.npz` + `manifest.jsonl` | `sbatch scripts/metric_scale/run_metric_scale.sbatch` |
-| Download OSM road-network extracts (once, and for any new country, before GPS fusion) | `python scripts/setup/download_osm_extracts.py --out_dir <dir>` |
+| Process every source video in the dataset's sample manifest (self-resubmitting until done, packs the output into session zips at the end) | `sbatch slurm/ego_trajectory.sbatch` |
+| Then: QC, depth-based metric scale for clips without a usable GPS scale, merge into `result.npz` + `manifest.jsonl` | `sbatch slurm/ego_scale.sbatch` |
+| Download OSM road-network extracts (once, and for any new country, before GPS fusion) | `python -m natix_reality.osm.download_extracts --out_dir <dir>` |
 
 New data? See [Processing new data](#processing-new-data).
 
@@ -28,7 +28,7 @@ skipped. Which videos to process comes from a sample manifest (below), so for an
 parquet with a `source_video_path` column (paths relative to `--dataset_root`, laid out as
 `<Country>/.../<session>/<HH-MM-SS>/FRONT_FOLDER/<video>.mp4`) and pass `--dataset_root`, `--out_root` and
 `--sample_manifest` (or the `DATASET_ROOT` / `TRAJ_ROOT` / `SAMPLE_MANIFEST` environment variables of the sbatch).
-The cluster paths live in one place, `vggt_slam/paths.py`, overridable by those same environment variables
+The cluster paths live in one place, `natix_reality/paths.py`, overridable by those same environment variables
 (`REPO_DIR`, `CPU_PY`, `TORCH_HOME` and `HF_HOME` can likewise be overridden for the sbatch files).
 
 ## Repository layout
@@ -44,7 +44,7 @@ scripts/slam/                       stage 1: SLAM + GPS fusion
 scripts/metric_scale/               stages 2-5: QC, depth-based scale, merge into result.npz + manifest.jsonl
   run_metric_scale.sbatch
   clip_qc.py  estimate_metric_scale.py  integrate_metric_scale.py  update_manifest_metric_scale.py   called by the sbatch
-scripts/slurm_common.sh              shared preamble of the two pipeline sbatch files (paths, environment, self-resubmission)
+slurm/common.sh              shared preamble of the two pipeline sbatch files (paths, environment, self-resubmission)
 scripts/setup/
   download_osm_extracts.py            OSM road extracts for GPS fusion (once, and for any new country)
 scripts/osm_maps/                   separate product: ego-centred OSM map images for the clips (consumes the fused trajectories)
@@ -64,25 +64,25 @@ The pipeline has two sbatch jobs, run one after the other; everything is resumab
 (also available hive-partitioned as `manifest/samples_24fps/country=*/part.parquet`) lists the dataset's 5 s samples;
 its `source_video_path` column names the full source video of each. The pipeline processes whole source videos,
 so the work list is the set of unique `source_video_path`s. The dataset tree is never walked and
-no path cache exists. Read via `vggt_slam/sample_manifest.py`.
+no path cache exists. Read via `natix_reality/segments.py`.
 
 **To process more data**
 1. Put the videos on the dataset root and get them into the sample manifest (same columns). New countries also
-   need their OSM extracts (`scripts/setup/download_osm_extracts.py`), otherwise GPS fusion is skipped for them.
-2. `sbatch scripts/slam/run_full_dataset.sbatch` (SLAM + GPS fusion, `batch_infer.py`). A video is skipped if it already
+   need their OSM extracts (`natix_reality/osm/download_extracts.py`), otherwise GPS fusion is skipped for them.
+2. `sbatch slurm/ego_trajectory.sbatch` (SLAM + GPS fusion, `batch_infer.py`). A video is skipped if it already
    has a loose `result.npz`, an ok row in `trajectories/manifest.jsonl`, or its `result.npz` inside its session
    zip. The job resubmits itself every 12 h until nothing is left (stop it with
    `touch trajectories/_pipeline/STOP`; counter in `_pipeline/.resubmit_count`, max 40). When everything is
-   done it **packs the output into session zips** (`scripts/slam/pack_sessions.py`): one zip per session, only for
+   done it **packs the output into session zips** (`natix_reality/ego/pack_sessions.py`): one zip per session, only for
    sessions in which every manifest video has a result; clips of a session that already has a zip are
    **merged into it**. It prints the next command.
-3. `sbatch scripts/metric_scale/run_metric_scale.sbatch`: QC of every clip, depth-based scale for the clips that need one,
+3. `sbatch slurm/ego_scale.sbatch`: QC of every clip, depth-based scale for the clips that need one,
    and the `qc` / `metric_scale` / `pose_source` fields of `manifest.jsonl`. See
    [Which poses to use](#which-poses-to-use-downstream).
 
 Logs of both jobs: `trajectories/_pipeline/logs/`. To try the pipeline on a handful of clips without touching
 the real output, give the first job a small manifest and a scratch output folder:
-`sbatch --export=ALL,TRAJ_ROOT=$SCRATCH/test_out,SAMPLE_MANIFEST=$SCRATCH/small.parquet scripts/slam/run_full_dataset.sbatch`
+`sbatch --export=ALL,TRAJ_ROOT=$SCRATCH/test_out,SAMPLE_MANIFEST=$SCRATCH/small.parquet slurm/ego_trajectory.sbatch`
 (link `_osm_extracts` into `$TRAJ_ROOT` for GPS fusion).
 
 **Model weights.** The SLAM loop closure needs `dino_salad.ckpt` and the DINOv2 `torch.hub` repo in a torch hub
@@ -138,7 +138,7 @@ trajectories/
 
 Transient: the per-clip depth-scale files (`metric_scale.npz`, with the SLAM rerun's poses and per-frame scales) are
 written to `$SCRATCH/natix_metric_scale_work/` (`--work_dir`) by stage 3 and merged into the zips by stage 4; delete
-that folder whenever you like. To run on new data: run `batch_infer.py`, then `sbatch scripts/metric_scale/run_metric_scale.sbatch`.
+that folder whenever you like. To run on new data: run `batch_infer.py`, then `sbatch slurm/ego_scale.sbatch`.
 
 ## Which poses to use (downstream)
 
@@ -153,7 +153,7 @@ outcome so consumers never need to re-derive it:
 | 4 | Merge into clip files | `integrate_metric_scale.py` | adds `metric_scale`, `metric_poses`, `metric_scale_json` to the clip's own `result.npz` (inside the session zips) |
 | 5 | Merge into manifest | `update_manifest_metric_scale.py` | adds `qc`, `metric_scale`, `scale_check`, `pose_source`, `pose_source_reason` to every `manifest.jsonl` row |
 
-Stages 2-5 are `scripts/metric_scale/run_metric_scale.sbatch`. QC routes (`scripts/metric_scale/clip_qc.py`; thresholds are in the script):
+Stages 2-5 are `slurm/ego_scale.sbatch`. QC routes (`natix_reality/ego/quality.py`; thresholds are in the script):
 
 - `ego_failed`: SLAM itself is unusable: a jump/divergence, or < 4 keyframes in a clip that did move.
 - `static`: < 4 keyframes **and** the raw GPS fixes span < 30 m, i.e. the vehicle barely moved. Not a failure;
@@ -178,7 +178,7 @@ The cross-check (`scale_check` in the manifest) compares the depth scale with th
 0.8-1.25 `confirmed`, 0.67-0.8 or 1.25-1.5 `ambiguous`, outside 0.67-1.5 `contradicted`, `unavailable` without a
 usable depth scale. Clips stay `fused` unless contradicted; for a contradicted clip neither estimate is trusted
 (`pose_source` `none`), except when GPS fit and GPS length outvote the depth scale. Rules in detail:
-`scripts/metric_scale/update_manifest_metric_scale.py`.
+`natix_reality/ego/update_manifest.py`.
 
 The full manifest schema and notes on using the fields: [docs/manifest-schema.md](docs/manifest-schema.md).
 
@@ -203,26 +203,26 @@ for line in open(".../trajectories/manifest.jsonl"):
 
 ## Loading a clip's trajectory
 
-Use `vggt_slam.slam_utils.load_result_npz` rather than parsing `result.npz` by hand — it returns a plain dict (`frame_ids`, `slam_rotations`, `slam_translations`, `extraction_fps`, `video`, and `fused_rotations`/`fused_translations`/`snapped`/`matched_route_wkt`/`gps_fusion_info`, the last five `None` if that clip's GPS fusion never ran or didn't reach that stage; and `metric_scale`/`metric_poses`/`metric_scale_info`, `None` unless a depth-based scale was merged in -- see [Which poses to use](#which-poses-to-use-downstream)):
+Use `natix_reality.ego.results.load_result_npz` rather than parsing `result.npz` by hand — it returns a plain dict (`frame_ids`, `slam_rotations`, `slam_translations`, `extraction_fps`, `video`, and `fused_rotations`/`fused_translations`/`snapped`/`matched_route_wkt`/`gps_fusion_info`, the last five `None` if that clip's GPS fusion never ran or didn't reach that stage; and `metric_scale`/`metric_poses`/`metric_scale_info`, `None` unless a depth-based scale was merged in -- see [Which poses to use](#which-poses-to-use-downstream)):
 
 ```python
-from vggt_slam.slam_utils import load_result_npz
+from natix_reality.ego.results import load_result_npz
 
 result = load_result_npz("/path/to/out_dir/result.npz")
 print(result["slam_translations"].shape)   # (n_frames, 3)
 print(result["gps_fusion_info"])           # None, or {"status": ..., "map_match_error_mean_m": ..., ...}
 ```
 
-At batch-pipeline scale (`scripts/slam/batch_infer.py --dataset_root ...`), a whole finished recording session's directory (every clip that shares one `FIXED_METADATA.json`/undistort cache) may have since been archived into a single `Session.zip` by `scripts/slam/pack_sessions.py`, to keep the output tree's inode count down — see that script's docstring. A packed clip's own directory no longer exists on disk, so reach it through the zip instead of assuming the loose path is always there:
+At batch-pipeline scale (`natix_reality/ego/batch.py --dataset_root ...`), a whole finished recording session's directory (every clip that shares one `FIXED_METADATA.json`/undistort cache) may have since been archived into a single `Session.zip` by `natix_reality/ego/pack_sessions.py`, to keep the output tree's inode count down — see that script's docstring. A packed clip's own directory no longer exists on disk, so reach it through the zip instead of assuming the loose path is always there:
 
 ```python
 import io
 import zipfile
 from pathlib import Path
 
-from vggt_slam.slam_utils import load_result_npz
-from vggt_slam.undistort import session_cache_dir
-from vggt_slam.session_pack import session_zip_path
+from natix_reality.ego.results import load_result_npz
+from natix_reality.ego.undistort import session_cache_dir
+from natix_reality.ego.session_pack import session_zip_path
 
 
 def load_clip_trajectory(out_dir):

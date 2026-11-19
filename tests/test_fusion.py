@@ -1,8 +1,8 @@
-"""Outcome classification of GPS fusion failures (vggt_slam/fusion.py). CPU only."""
+"""Outcome classification of GPS fusion failures (natix_reality/ego/gps_osm/fusion.py). CPU only."""
 import pytest
 
 pytest.importorskip("shapely")
-from vggt_slam import fusion
+from natix_reality.ego.gps_osm import fusion
 
 
 @pytest.mark.parametrize("message,status", [

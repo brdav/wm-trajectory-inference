@@ -1,9 +1,10 @@
-"""Stage helpers of vggt_slam/gps_fusion.py: the 2D placement transform and region selection. CPU only."""
+"""Stage helpers of natix_reality/ego/gps_osm/alignment.py: the 2D placement transform and region selection. CPU only."""
 import numpy as np
 import pytest
 
 pytest.importorskip("shapely")
-from vggt_slam import gps_fusion, map_match
+from natix_reality.ego.gps_osm import alignment as gps_fusion
+from natix_reality.ego.gps_osm import map_match
 
 
 def test_apply_2d_transform_scales_then_rotates_and_translates_in_x_z():
