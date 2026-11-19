@@ -11,7 +11,8 @@ import cv2
 import torch
 from tqdm.auto import tqdm
 
-from natix_reality.ego.odometry import geometry as utils
+from natix_reality.ego import results
+from natix_reality.ego.odometry.geometry import Accumulator, sort_images_by_number
 from natix_reality.ego.gps_osm.fusion import run_gps_fusion
 from natix_reality.ego.odometry.intrinsics_lock import parse_fixed_intrinsics
 from natix_reality.ego.odometry.map import GraphMap
@@ -53,7 +54,7 @@ def _produce_submap_batches(out_queue, solver, image_names, params, undistort_ma
     map1, map2, roi = undistort_maps if undistort_maps is not None else (None, None, None)
     image_names_subset = []
     image_count = 0
-    keyframe_time = utils.Accumulator()
+    keyframe_time = Accumulator()
     count = 0
     # image_name -> decoded RGB array, handed to DA3 so it does not re-read and re-decode the frame
     # (cv2 reads BGR; DA3's array path assumes RGB, so the cached copy is converted once here)
@@ -122,7 +123,7 @@ def run_slam(params, backend, image_folder, fixed_intrinsics=None, shared_intrin
         solver.retrieval_map = GraphMap()
 
     print(f"Loading images from {image_folder}...")
-    image_names = utils.sort_images_by_number(glob.glob(os.path.join(image_folder, "*.jpg")))
+    image_names = sort_images_by_number(glob.glob(os.path.join(image_folder, "*.jpg")))
     print(f"Found {len(image_names)} images")
 
     undistort_maps = None
@@ -132,7 +133,7 @@ def run_slam(params, backend, image_folder, fixed_intrinsics=None, shared_intrin
         backend.set_undistort_maps(*undistort_maps)
 
     total_time_start = time.time()
-    backend_time = utils.Accumulator()
+    backend_time = Accumulator()
     staged_predictions = []  # two_phase only: submaps run through DA3 but not yet added to the map
 
     batch_queue = queue.Queue(maxsize=2)
@@ -217,7 +218,7 @@ def run_video(params, backend, image_folder, log_path, video, extraction_fps, fi
     solver = run_slam(params, backend, image_folder, fixed_intrinsics, shared_intrinsics, undistort_maps_path)
 
     frame_ids, rotations, translations = solver.map.get_all_poses_and_frame_ids(solver.graph)
-    utils.save_result_npz(log_path, frame_ids, rotations, translations, extraction_fps, video)
+    results.save_result_npz(log_path, frame_ids, rotations, translations, extraction_fps, video)
     if dense_log:
         solver.map.write_points_to_file(solver.graph, os.path.splitext(log_path)[0] + "_points.pcd")
     if gps_csv is None:
@@ -229,7 +230,7 @@ def run_video(params, backend, image_folder, log_path, video, extraction_fps, fi
         osm_fallback_region_pbf_paths, max_dt=gps_max_dt, label=str(video))
     fused = fused or {}
     # rewrites the same result.npz: slam_* fields unchanged, plus whatever fusion produced
-    utils.save_result_npz(
+    results.save_result_npz(
         log_path, frame_ids, rotations, translations, extraction_fps, video,
         fused_rotations=fused.get("rotations"), fused_translations=fused.get("translations"),
         matched_line=fused.get("matched_line"), snapped=fused.get("snapped"), gps_fusion_info=gps_fusion_info)
