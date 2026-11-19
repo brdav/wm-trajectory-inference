@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=sat_tiles
+#SBATCH --job-name=aerial_fetch
 #SBATCH --account=ab036
 #SBATCH --partition=normal
 #SBATCH --time=12:00:00
@@ -9,40 +9,40 @@
 #SBATCH --mem=128G
 #SBATCH --output=/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite/logs/%x_%j.log
 #
-# Download the aerial tiles the satellite crops need (see natix_reality/aerial/fetch.py, sources.py, LICENSES.md) into the tile
-# cache: every region that has a source, one fetch_tiles.py process per region (the US states are split over US_GROUPS processes),
-# PAR processes at a time. Each process rate-limits its own requests (RATE per second); the US (NAIP COGs) and Poland (bulk sheets)
-# are not request-limited. Network-bound, little CPU. Resumable: tiles already in the cache are skipped, so after a timeout or
-# crash just submit the SAME command again.
+# Downloads the orthophoto tiles that the aerial images need (natix_reality/aerial/fetch.py, sources.py, LICENSES.md) into
+# the tile cache: one process per region that has a source (the US states are split over US_GROUPS processes), PAR
+# processes at a time, each rate-limited to RATE requests per second. The US (NAIP COGs) and Poland (bulk sheets) are not
+# request-limited. Network-bound. Resumable: tiles already in the cache are skipped, so after a timeout or a crash submit
+# the same command again.
 #
 #   sbatch slurm/aerial_fetch.sbatch
 #   REGIONS="Switzerland,Austria,United States_Nevada" LIMIT_SAMPLES=20 sbatch --partition=debug --time=00:30:00 \
-#          slurm/aerial_fetch.sbatch                # small test first (comma-separated regions, random subset of samples)
-#   DRY_RUN=1 bash slurm/aerial_fetch.sbatch      # print the process list (in the wm_env conda env on the login node)
+#          slurm/aerial_fetch.sbatch                # small test first (comma-separated regions, random subset of segments)
+#   DRY_RUN=1 bash slurm/aerial_fetch.sbatch      # print the process list (needs numpy and shapely in the shell)
 #
-# Expect several hours: ~1.4M tiles at <= 10 requests/s per process, plus ~25 GB of Polish GeoTIFF sheets (kept in <CACHE>/_sheets).
+# rasterio (NAIP, Niedersachsen, Poland) must be importable in the container; if the image lacks it, install it with
+# `pip install --target $PYLIBS rasterio` and set PYLIBS.
 set -u
-REPO_DIR="${REPO_DIR:-/users/dbrggema/wm_trajectory_inference}"
+REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
-SAT_ROOT="${SAT_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite}"
-MAPS="${MAPS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/maps_predicted}"   # sample index: where the crops are
+AERIAL_ROOT="${AERIAL_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite}"
+MAPS="${MAPS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/maps_predicted}"   # map-image index: where the crops are
 OSM_DATA="${OSM_DATA:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/data}"       # _regions.json: the region list
-CACHE="${CACHE:-$SAT_ROOT/tiles}"
+CACHE="${CACHE:-$AERIAL_ROOT/tiles}"
 PAR="${PAR:-8}"                  # processes at a time
 RATE="${RATE:-10}"               # requests per second, per process (tile/WMS sources)
 WORKERS="${WORKERS:-16}"         # threads per process
 US_WORKERS="${US_WORKERS:-24}"
 US_GROUPS="${US_GROUPS:-3}"
 EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
-# rasterio (NAIP, Niedersachsen, Poland) is not in the image yet (it is in requirements.txt): use the --target install until the image is rebuilt
-export PYTHONPATH="${PYLIBS:-/capstor/store/cscs/swissai/ab036/dbrggema/pylibs}${PYTHONPATH:+:$PYTHONPATH}"
+[ -n "${PYLIBS:-}" ] && export PYTHONPATH="$PYLIBS${PYTHONPATH:+:$PYTHONPATH}"
 EXTRA=()
 [ -n "${LIMIT_SAMPLES:-}" ] && EXTRA+=(--limit-samples "$LIMIT_SAMPLES")
 
-LOGS="$SAT_ROOT/logs/fetch_${SLURM_JOB_ID:-local}"
+LOGS="$AERIAL_ROOT/logs/fetch_${SLURM_JOB_ID:-local}"
 LIST=(python3 -m natix_reality.aerial.list_fetch_jobs --osm-data "$OSM_DATA" --us-groups "$US_GROUPS")
 if [ -n "${REGIONS:-}" ]; then IFS=, read -ra RLIST <<< "$REGIONS"; LIST+=(--regions "${RLIST[@]}"); fi
-if [ -n "${DRY_RUN:-}" ]; then "${LIST[@]}"; exit 0; fi    # needs numpy/shapely: run it in the env (conda wm_env) on the login node
+if [ -n "${DRY_RUN:-}" ]; then "${LIST[@]}"; exit 0; fi    
 mkdir -p "$CACHE" "$LOGS"
 srun --environment="$EDF_ENV" "${LIST[@]}" > "$LOGS/jobs.txt"
 cat "$LOGS/jobs.txt"

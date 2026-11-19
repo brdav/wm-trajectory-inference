@@ -7,32 +7,27 @@
 #SBATCH --exclusive
 #SBATCH --output=/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/logs/%x_%j.log
 #
-# Step 1 of 2 for the OSM map images: prepare (PBF -> tile parquet files) EVERY region extract of the dataset, plus the
-# region boundary polygons that map a GPS position to its extract. One CPU process per region, several at once; the
-# biggest regions start first. Safe to re-run: a region whose directory already has _info.json is skipped.
+# Map images, step 1 of 2: prepares every OSM region extract of the dataset (PBF -> tile parquet files) and writes
+# the region boundaries that map a GPS position to its extract. One CPU process per region, several at a time, the
+# biggest regions first. A region whose directory already has _info.json is skipped, so the job can be rerun.
 #
-#   sbatch slurm/osm_prepare.sbatch                      # all regions
-#   REGIONS="Switzerland,Japan,United States_Nevada" sbatch   # comma-separated, names = extract file stems slurm/osm_prepare.sbatch
-#   DRY_RUN=1 bash slurm/osm_prepare.sbatch              # just print what would run
+#   sbatch slurm/osm_prepare.sbatch                          # all regions
+#   REGIONS="Switzerland,Japan,United States_Nevada" sbatch slurm/osm_prepare.sbatch   # names = extract file stems
+#   DRY_RUN=1 bash slurm/osm_prepare.sbatch                  # print what would run
 #
-# Measured (first full run): per region 5-106 min (Canada 26, Germany ~60-100, Japan ~1 h), peak memory 18.9 GB; small regions 5-10 min.
-# If a region is OOM-killed raise MEM_PER_REGION (and lower PARALLEL accordingly: PARALLEL x MEM_PER_REGION must stay below 450G).
-#
-# SRUN_EXTRA="--overlap" lets the script run inside an existing allocation (testing); not needed under sbatch.
-# Output (override with the env vars below):
-#   $OSM_DATA/<region>/tile_<tx>_<ty>.parquet, $OSM_DATA/<region>/_info.json   (region "United States/Nevada" -> United States_Nevada)
-#   $OSM_DATA/_regions.json
+# A region needs up to about 19 GB of memory; PARALLEL x MEM_PER_REGION must stay below the node memory (450 GB).
+# SRUN_EXTRA="--overlap" runs the script inside an existing allocation (testing).
+# Output ($OSM_DATA):  <region>/tile_<tx>_<ty>.parquet, <region>/_info.json   (region "United States/Nevada" is
+# stored as United States_Nevada), and _regions.json.
 set -u
-REPO_DIR="${REPO_DIR:-/users/dbrggema/wm_trajectory_inference}"
-export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"   # `regions` imports natix_reality.osm.geofabrik; the image carries an older vggt_slam without it
+REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
+export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 EXTRACTS="${EXTRACTS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/trajectories/_osm_extracts}"
 OSM_DATA="${OSM_DATA:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/data}"
 PARALLEL="${PARALLEL:-10}"
-MEM_PER_REGION="${MEM_PER_REGION:-40G}"      # REQUIRED: a step without --mem reserves the whole node memory, so only ONE step runs at a time
-                                             # (that is what happened in the first full run: 12 h, concurrency 1). Measured peak RSS of one
-                                             # region: 18.9 GB (of the 53 regions that finished); 10 x 40 GB fits in the 450 GB of a node.
+MEM_PER_REGION="${MEM_PER_REGION:-40G}"      # required: a step without --mem reserves the whole node and steps run one at a time
 EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
-RUN="srun ${SRUN_EXTRA:-} --environment=$EDF_ENV"                      # a string, not an array: arrays cannot be exported to xargs' bash
+RUN="srun ${SRUN_EXTRA:-} --environment=$EDF_ENV"                      # a string: arrays cannot be exported to the xargs shell
 [ -n "${DRY_RUN:-}" ] && RUN="echo srun ${SRUN_EXTRA:-} --environment=$EDF_ENV"
 [ -z "${DRY_RUN:-}" ] && mkdir -p "$OSM_DATA"
 

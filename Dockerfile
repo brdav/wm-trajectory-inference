@@ -1,5 +1,6 @@
-# Dockerfile for VGGT-SLAM 2.0 inference
+# Container image of the NATIX-Reality processing code (GPU steps and GPS/OSM map matching).
 # Build with:  podman build -t vggtslam_image .
+# Then import it for Pyxis/enroot:  enroot import -o vggtslam_image.sqsh podman://vggtslam_image
 #
 # Target hardware: NVIDIA GH200 (linux/aarch64, sm_90). The nvcr.io/nvidia/pytorch base image ships CUDA, cuDNN and a
 # CUDA-enabled torch for it (PyPI has no CUDA aarch64 torch wheel). Its Python is 3.12, where gtsam-develop (the SL(4)
@@ -129,14 +130,14 @@ RUN pip install --no-cache-dir setuptools wheel
 RUN pip install --no-cache-dir pyproj shapely
 
 # osmium (natix_reality/ego/gps_osm/map_match.py's local OSM-region-extract cropping, GPS fusion): baked in here
-# instead of pip-installed at the start of every batch_infer.py run -- compute nodes on this
+# instead of pip-installed at the start of every job -- compute nodes on this
 # cluster hit intermittent pypi.org DNS resolution failures ("Name or service not known") that
 # made that runtime install unreliable, and it added real startup latency to every single job.
 RUN pip install --no-cache-dir osmium
 
 # CUDA-enabled OpenCV (replaces the CPU-only opencv-python wheel stripped from requirements.txt above) so
 # natix_reality/ego/odometry/frame_overlap.py's keyframe-selection tracking can run on the GPU's optical-flow hardware
-# (rationale and profiling: memory/performance-investigations.md).
+# 
 #
 # Built in-place (no separate wheel artifact the way open3d's stage produces one -- OpenCV's own
 # CMake install target places the compiled cv2 extension directly into PYTHON3_PACKAGES_PATH) and

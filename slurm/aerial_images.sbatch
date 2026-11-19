@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=sat_images
+#SBATCH --job-name=aerial_images
 #SBATCH --account=ab036
 #SBATCH --partition=normal
 #SBATCH --time=04:00:00
@@ -10,25 +10,25 @@
 #SBATCH --requeue
 #SBATCH --output=/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite/logs/%x_%j.log
 #
-# Render the aerial image of every sample that has an OSM map (natix_reality/aerial/run.py) from the tile cache of
-# run_fetch_tiles.sbatch. Run it after the tile download has finished. One stored zip per country folder and month in OUT, plus
-# summary.jsonl. Resumable: finished zips are skipped, so after a timeout or crash just submit the SAME command again. For several
-# nodes use --array=0-(N-1) together with N_SHARDS=N.
+# Renders the aerial image of every segment that has a map image (natix_reality/aerial/run.py) from the tile cache of
+# slurm/aerial_fetch.sbatch; run it after the download has finished. One zip per country folder and month in OUT, plus
+# summary.jsonl. Resumable: finished zips are skipped, so after a timeout or a crash submit the same command again.
+# For several nodes use --array=0-(N-1) together with N_SHARDS=N.
 #
 #   sbatch slurm/aerial_images.sbatch
-#   sbatch --partition=preemptable slurm/aerial_images.sbatch   # shorter queue; --requeue restarts it if preempted (safe: finished zips are skipped)
+#   sbatch --partition=preemptable slurm/aerial_images.sbatch   # --requeue restarts it if preempted (finished zips are skipped)
 #   COUNTRIES="Switzerland" LIMIT=50 sbatch --partition=debug --time=00:30:00 slurm/aerial_images.sbatch   # small test first
 set -u
-REPO_DIR="${REPO_DIR:-/users/dbrggema/wm_trajectory_inference}"
+REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
-SAT_ROOT="${SAT_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite}"
+AERIAL_ROOT="${AERIAL_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite}"
 MAPS="${MAPS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/maps_predicted}"
-CACHE="${CACHE:-$SAT_ROOT/tiles}"
-OUT="${OUT:-$SAT_ROOT/images}"
+CACHE="${CACHE:-$AERIAL_ROOT/tiles}"
+OUT="${OUT:-$AERIAL_ROOT/images}"
 N_SHARDS="${N_SHARDS:-1}"
 FORMAT="${FORMAT:-webp}"
 QUALITY="${QUALITY:-90}"
-MAX_MISSING="${MAX_MISSING:-0.2}"   # a crop with more than this uncovered fraction gets no image
+MAX_MISSING="${MAX_MISSING:-0.2}"   # a crop with more uncovered pixels gets no image
 WORKERS="${WORKERS:-60}"
 EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
 SHARD="${SLURM_ARRAY_TASK_ID:-0}"

@@ -8,28 +8,25 @@
 #SBATCH --array=0-3
 #SBATCH --output=/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/logs/%x_%A_%a.log
 #
-# Step 2 of 2: write the OSM map images (with the ego's next 5 s) for every start frame of the sample manifest, for every
-# clip with a fused trajectory. The sessions are split over the array tasks (--shard i/N, N = the array size below): each task
-# writes its own sessions' zips and its own index / unplottable / done_sessions files, so tasks never share a file.
-# Run slurm/osm_prepare.sbatch first (needs $OSM_DATA/<region>/ and _regions.json).
+# Map images and road-topology descriptions, step 2 of 2: for every segment of the segment manifest whose recording
+# is `placed` (see docs/schema.md), writes the map image with the path of the next five seconds and the description.
+# Run slurm/osm_prepare.sbatch first. The sessions are split over the array tasks (--shard i/N, N = the array size):
+# every task writes its own zips and its own index / unplottable / done_sessions files.
 #
-#   sbatch slurm/map_images.sbatch                    # 4 tasks; use --array=0-(N-1) and N_SHARDS=N together
+#   sbatch slurm/map_images.sbatch                                   # 4 tasks; use --array=0-(N-1) and N_SHARDS=N together
 #   N_SHARDS=8 sbatch --array=0-7 slurm/map_images.sbatch
-#   COUNTRIES="Switzerland" LIMIT_CLIPS=200 sbatch ...    # small test first
-#   NO_TEXT=1 PATH_KIND=map_matched sbatch slurm/map_images.sbatch   # same samples with the map-matched path -> maps_map_matched/ (no text)
-#   The route text is written next to the images (OUT=.../maps_predicted -> .../text_predicted; override with TEXT_OUT).
-#   TEXT_ONLY=1 OUT=<dir>/text_predicted sbatch ...          # route text only, for a dataset whose images exist already
-#   For another dataset set DATASET_ROOT, TRAJ_ROOT, SAMPLE_MANIFEST, OSM_DATA and OUT (and sbatch --output).
+#   COUNTRIES="Switzerland" LIMIT_CLIPS=200 sbatch slurm/map_images.sbatch     # small test first
+#   NO_TEXT=1 PATH_KIND=map_matched sbatch slurm/map_images.sbatch   # the road-snapped path instead of the estimated one, no text
+#   TEXT_ONLY=1 OUT=<dir>/text_predicted sbatch slurm/map_images.sbatch   # descriptions only, for existing images
 #
-# Resumable: a session listed in done_sessions.shard<i>of<N>.txt is skipped, so after a timeout or crash just submit the SAME
-# command again (same N_SHARDS). Measured only on a few hundred Swiss clips: ~80 images/s on 64 workers, i.e. roughly an
-# hour of one node for all ~1.2M samples if that held -- check the first task's log before launching the rest.
-#
-# Storage per image: ~250 KB png, ~140 KB lossless webp (identical pixels), choose with FORMAT: ~300 GB / ~170 GB for 1.2M.
+# The descriptions are written next to the images (OUT=.../maps_predicted -> .../text_predicted, or TEXT_OUT).
+# Resumable: a session listed in done_sessions.shard<i>of<N>.txt is skipped; after a timeout or a crash submit the same
+# command again (same N_SHARDS). Images are lossless webp. For another dataset set DATASET_ROOT, RELEASE_ROOT,
+# SAMPLE_MANIFEST, OSM_DATA and OUT.
 set -u
-REPO_DIR="${REPO_DIR:-/users/dbrggema/wm_trajectory_inference}"
+REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
-PATH_KIND="${PATH_KIND:-predicted}"        # predicted | map_matched | none : which ego path is drawn (output goes to maps_<PATH_KIND>)
+PATH_KIND="${PATH_KIND:-predicted}"        # predicted | map_matched: which ego path is drawn (output goes to maps_<PATH_KIND>)
 OSM_DATA="${OSM_DATA:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/data}"
 OUT="${OUT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/maps_${PATH_KIND:-predicted}}"   # folder named after the drawn path
 N_SHARDS="${N_SHARDS:-4}"
@@ -41,8 +38,8 @@ EXTRA=()
 [ -n "${COUNTRIES:-}" ] && EXTRA+=(--countries $COUNTRIES)
 [ -n "${LIMIT_CLIPS:-}" ] && EXTRA+=(--limit-clips "$LIMIT_CLIPS")
 [ -n "${TEXT_OUT:-}" ] && EXTRA+=(--text-out "$TEXT_OUT")
-[ -n "${NO_TEXT:-}" ] && EXTRA+=(--no-text)           # no route text at all (e.g. PATH_KIND=map_matched)
-[ -n "${TEXT_ONLY:-}" ] && EXTRA+=(--text-only)     # only the route text, no images (OUT then needs its own folder, e.g. text_predicted)
+[ -n "${NO_TEXT:-}" ] && EXTRA+=(--no-text)           # no descriptions
+[ -n "${TEXT_ONLY:-}" ] && EXTRA+=(--text-only)     # only the descriptions, no images
 
 CMD=(python3 -u -m natix_reality.map_images.run --osm-data "$OSM_DATA" --out "$OUT" --path "$PATH_KIND"
      --format "$FORMAT" --workers "$WORKERS" --shard "$SHARD/$N_SHARDS" "${EXTRA[@]}")
