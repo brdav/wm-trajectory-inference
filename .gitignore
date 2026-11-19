@@ -1,39 +1,15 @@
-# Third-party checkouts and local data (see setup.sh)
-third_party/
-gtsam/
-salad/
-vggt/
-datasets
-logs
-output/
-cache/
-keyframes/
-temp_images
-*/*.npz
-
-# Logs and local artifacts
-*.log
-*.text
-*.pcd
-*.json
-output.glb
-debug*/
-
-# Editors
-.vscode/
-.idea/
-
 # Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 build/
 dist/
+.venv/
 .pytest_cache/
-.ipynb_checkpoints/
+.ruff_cache/
 
-# Local Claude Code settings
+# Local files
 .claude/
-
-# Downloaded model files
-skyseg.onnx
+.vscode/
+.idea/
+*.log
