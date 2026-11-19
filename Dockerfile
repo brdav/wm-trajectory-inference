@@ -84,13 +84,16 @@ RUN git clone --depth 1 --branch ${OPENCV_REF} https://github.com/opencv/opencv.
 # The binary only links against libc and libm; the build tree is removed afterwards. Its Boost build starts one job
 # per core, which fails with "Too many open files" on machines with hundreds of cores, so the job count is set.
 ARG BUILD_JOBS=64
+ARG MM2_COMMIT=5ba4e3db6f12f16b23855ac4033558280a0cb27d
 RUN pip install --no-cache-dir "cmake>=4.2" ninja \
     && wget -q https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-aarch64.sh -O /tmp/miniforge.sh \
     && bash /tmp/miniforge.sh -b -p /tmp/miniforge3 \
     && rm /tmp/miniforge.sh \
     && /tmp/miniforge3/bin/conda create -n mm2build -c conda-forge gxx=13 gcc=13 -y -q \
-    && git clone --depth 1 https://github.com/addy90/map-matching-2.git /opt/map-matching-2 \
+    && git init -q /opt/map-matching-2 \
     && cd /opt/map-matching-2 \
+    && git fetch -q --depth 1 https://github.com/addy90/map-matching-2.git ${MM2_COMMIT} \
+    && git checkout -q FETCH_HEAD \
     && sed -i 's|COMMAND ${_b2} install|COMMAND ${_b2} -j'"${BUILD_JOBS}"' install|' external/boost/CMakeLists.txt \
     && grep -q -- "-j${BUILD_JOBS} install" external/boost/CMakeLists.txt \
     && CC=/tmp/miniforge3/envs/mm2build/bin/gcc CXX=/tmp/miniforge3/envs/mm2build/bin/g++ \
