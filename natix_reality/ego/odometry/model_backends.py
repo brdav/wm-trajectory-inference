@@ -1,14 +1,8 @@
-"""Pluggable feed-forward geometry backends (VGGT / Depth Anything 3).
+"""Feed-forward geometry backends (VGGT, Depth Anything 3) behind one interface.
 
-`Solver.run_predictions` is written against this interface so the rest of the
-pipeline (submap storage, SL(4) pose-graph optimization in graph.py, scale
-alignment in scale_solver.py) never needs to know which model produced a given
-submap's poses/depth. Both backends return the same torch-tensor contract --
-`images`, `extrinsic`, `intrinsic`, `depth`, `depth_conf` -- carrying the same
-leading dummy batch-of-1 dimension the raw VGGT model output has on
-`extrinsic`/`intrinsic`/`depth`/`depth_conf` (but not `images`), so
-`Solver.run_predictions`'s generic tensor->numpy `.squeeze(0)` loop applies
-unchanged regardless of backend.
+Solver.run_predictions only sees this interface, so submap storage, the pose graph and the scale alignment do not
+depend on the model. Both backends return torch tensors `images`, `extrinsic`, `intrinsic`, `depth`, `depth_conf`;
+all but `images` carry a leading batch dimension of 1, which Solver squeezes.
 """
 import cv2
 import numpy as np
@@ -18,12 +12,9 @@ from natix_reality.ego.undistort import undistort_frame
 
 
 class VGGTBackend:
-    """Wraps MIT-SPARK's VGGT fork: joint multi-view depth+pose, plus a custom
-    2-view `compute_similarity` mode used for loop-closure verification.
-
-    `known_intrinsics` (a Solver.IntrinsicsLock lock tuple) is accepted but ignored: VGGT has
-    no equivalent of DA3's ray-pose internals to lock, so Solver's own post-hoc
-    IntrinsicsLock.apply() override remains the only mechanism for this backend."""
+    """VGGT (MIT-SPARK fork): joint multi-view depth and pose, plus a 2-view `compute_similarity` mode that
+    verifies loop closures. `known_intrinsics` is accepted and ignored: VGGT cannot lock K internally, so
+    Solver's post-hoc IntrinsicsLock.apply() is the only mechanism for this backend."""
 
     def __init__(self, model):
         self.model = model
@@ -42,13 +33,15 @@ class VGGTBackend:
         predictions["intrinsics_locked_internally"] = False
         return predictions
 
-    def infer_loop_closure_pair(self, query_frame, query_frame_path, retrieved_frame, retrieved_frame_path, device, known_intrinsics=None):
+    def infer_loop_closure_pair(self, query_frame, query_frame_path, retrieved_frame, retrieved_frame_path, device,
+                                known_intrinsics=None):
         from vggt.utils.pose_enc import pose_encoding_to_extri_intri
 
         lc_frames = torch.stack((query_frame, retrieved_frame), axis=0)
         with torch.no_grad():
             predictions_lc = self.model(lc_frames, compute_similarity=True)
-        extrinsic_lc, intrinsic_lc = pose_encoding_to_extri_intri(predictions_lc["pose_enc"], retrieved_frame.shape[-2:])
+        extrinsic_lc, intrinsic_lc = pose_encoding_to_extri_intri(
+            predictions_lc["pose_enc"], retrieved_frame.shape[-2:])
         return {
             "match_score": float(predictions_lc["image_match_ratio"]),
             "extrinsic_lc": extrinsic_lc,
@@ -61,15 +54,12 @@ class VGGTBackend:
 
 
 def _da3_reprojection_match_ratio(depth, conf, extrinsic, intrinsic, conf_percentile=50.0, rel_depth_tol=0.1):
-    """Geometric stand-in for VGGT-fork's learned `image_match_ratio`.
+    """Geometric stand-in for VGGT's learned `image_match_ratio`.
 
-    DA3 has no trained match-quality head, so this unprojects the query
-    frame's (index 0) high-confidence pixels using the pair's own jointly
-    estimated depth+pose and checks what fraction land in-bounds and
-    depth-consistent in the retrieved frame (index 1) -- i.e. whether DA3's
-    own 2-view reconstruction is geometrically self-consistent, which it
-    usually isn't for two unrelated images. Not calibrated against the VGGT fork's
-    learned ratio, see memory/backend-choice.md.
+    DA3 has no match-quality head. This unprojects the high-confidence pixels of the query frame (index 0)
+    with the pair's own depth and pose and returns the fraction that land in bounds and depth-consistent in the
+    retrieved frame (index 1): whether DA3's 2-view reconstruction is self-consistent, which it usually is not
+    for two unrelated images.
     """
     H, W = depth.shape[1:3]
     K0, K1 = intrinsic[0], intrinsic[1]
@@ -104,23 +94,14 @@ def _da3_reprojection_match_ratio(depth, conf, extrinsic, intrinsic, conf_percen
 
 
 class DA3Backend:
-    """Wraps Depth Anything 3 (github.com/ByteDance-Seed/Depth-Anything-3).
+    """Depth Anything 3 (github.com/ByteDance-Seed/Depth-Anything-3).
 
-    Unlike VGGT, DA3's `.inference()` does its own image loading/resizing, so
-    it takes file paths directly rather than a pre-loaded tensor batch. DA3
-    has no equivalent of VGGT-fork's `compute_similarity`/`image_match_ratio`
-    loop-closure verification head, so `infer_loop_closure_pair` scores the
-    pair geometrically instead (see `_da3_reprojection_match_ratio`).
+    DA3's `.inference()` loads and resizes images itself, so it takes file paths (or decoded RGB arrays) instead
+    of a tensor batch. Loop-closure pairs are scored geometrically (`_da3_reprojection_match_ratio`).
 
-    `known_intrinsics`, when given and use_ray_pose=True, is a (K_pixel, ref_wh, "fixed") tuple
-    from Solver.IntrinsicsLock.get_backend_lock() -- it gets threaded into
-    natix_reality.ego.odometry.da3_ray_pose_patch so the ray-pose rotation solve is fit directly against the
-    known K instead of DA3's own free per-frame estimate (see that module's docstring for why).
-    Ignored when use_ray_pose=False: that path uses a different internal head (the camera
-    decoder) this patch doesn't touch, so Solver's post-hoc IntrinsicsLock.apply() override
-    remains the only mechanism there. --shared_intrinsics (K unknown but constant) does NOT go
-    through known_intrinsics at all -- see natix_reality.ego.odometry.da3_ray_pose_patch's capture/joint_refit and
-    natix_reality/ego/odometry/pipeline.py's two-phase orchestration.
+    `known_intrinsics` (K in pixels, calibration size) from IntrinsicsLock.get_backend_lock() is used with
+    `use_ray_pose=True` to fit the ray-pose rotation directly against the known K (see da3_ray_pose_patch).
+    Without ray pose, Solver's post-hoc IntrinsicsLock.apply() is the only mechanism.
     """
 
     def __init__(self, model, use_ray_pose=True, ref_view_strategy="saddle_balanced"):
@@ -133,11 +114,8 @@ class DA3Backend:
             da3_ray_pose_patch.install()
 
     def set_undistort_maps(self, map1, map2, roi):
-        """Called once per clip (natix_reality/ego/odometry/pipeline.py's run_video) when frames on disk are raw/distorted --
-        makes _run's path-based fallback below (used by infer_loop_closure_pair, which re-reads
-        by path instead of using frame_cache -- see its docstring) apply the same rectification
-        the keyframe-selection producer thread applies, instead of silently reading a still-
-        distorted frame while the rest of the pipeline assumes rectified geometry."""
+        """Rectify frames that are read from disk by path (loop-closure pairs) like the keyframe selection
+        rectifies the cached ones, when the frames on disk are raw."""
         self._undistort_map1, self._undistort_map2, self._undistort_roi = map1, map2, roi
 
     def _resolve_image(self, p, frame_cache):
@@ -152,16 +130,9 @@ class DA3Backend:
         lock_active = known_intrinsics is not None and self.use_ray_pose
         if lock_active:
             from natix_reality.ego.odometry import da3_ray_pose_patch
-            K_pixel, ref_wh, mode = known_intrinsics
-            da3_ray_pose_patch.set_lock(K_pixel, ref_wh, mode)
-        # Use the already-decoded (RGB, already-undistorted) array natix_reality/ego/odometry/pipeline.py's keyframe-selection
-        # pass cached for this path when available -- DA3's own inference() accepts np.ndarray
-        # directly (see class docstring), so this skips a second read+decode of the same file
-        # from disk for every frame that was already read once for the disparity check. Falls
-        # back to reading (and, if set_undistort_maps was called, rectifying) the path directly
-        # for any frame not in the cache -- e.g. infer_loop_closure_pair, which re-reads by path
-        # for a second, independent 2-view pass instead of reusing the submap's own preprocessed
-        # tensors (out of scope to change here -- see infer_loop_closure_pair's call site).
+            K_pixel, ref_wh = known_intrinsics
+            da3_ray_pose_patch.set_lock(K_pixel, ref_wh)
+        # Frames cached by the keyframe selection are already decoded (RGB) and rectified; others are read by path.
         images_input = [self._resolve_image(p, frame_cache) for p in image_paths]
         try:
             pred = self.model.inference(
@@ -169,7 +140,6 @@ class DA3Backend:
             )
         finally:
             if lock_active:
-                from natix_reality.ego.odometry import da3_ray_pose_patch
                 da3_ray_pose_patch.clear_lock()
         images = torch.from_numpy(pred.processed_images).to(device).float().permute(0, 3, 1, 2).contiguous() / 255.0
         extrinsic = torch.from_numpy(pred.extrinsics).to(device).float().unsqueeze(0)
@@ -183,10 +153,7 @@ class DA3Backend:
             image_names, device, known_intrinsics, frame_cache=frame_cache
         )
         return {
-            # Leading dummy batch-of-1 dim, matching VGGT's own echoed "images"
-            # (VGGT's forward operates on a (1, S, 3, H, W) batch internally),
-            # so Solver.run_predictions's generic numpy .squeeze(0) loop -- which
-            # raises on a non-1 axis, unlike torch's -- applies uniformly.
+            # leading batch dimension of 1, as VGGT returns
             "images": images.unsqueeze(0),
             "extrinsic": extrinsic,
             "intrinsic": intrinsic,
@@ -195,7 +162,8 @@ class DA3Backend:
             "intrinsics_locked_internally": lock_active,
         }
 
-    def infer_loop_closure_pair(self, query_frame, query_frame_path, retrieved_frame, retrieved_frame_path, device, known_intrinsics=None):
+    def infer_loop_closure_pair(self, query_frame, query_frame_path, retrieved_frame, retrieved_frame_path, device,
+                                known_intrinsics=None):
         images, extrinsic, intrinsic, depth, depth_conf, pred, lock_active = self._run(
             [query_frame_path, retrieved_frame_path], device, known_intrinsics
         )

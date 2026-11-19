@@ -1,74 +1,52 @@
-"""Monkeypatch for DA3's ray-pose (--use_ray_pose) camera estimation.
+"""Patch of the ray-pose camera estimation of Depth Anything 3 (DA3), so that K and R come out consistent.
 
-DA3's ray-pose path (depth_anything_3.model.da3.DepthAnything3Net._process_ray_pose_estimation,
--> depth_anything_3.utils.ray_utils.get_extrinsic_from_camray -> camray_to_caminfo ->
-compute_optimal_rotation_intrinsics_batch) solves a *free* per-frame homography H=Q@L via
-RANSAC-weighted DLT, then QL-decomposes H into a rotation Q and a triangular L encoding
-(fx, fy, cx, cy). Because H is solved with no constraint tying its K and R apart across frames,
-ordinary per-frame ray-prediction noise can land in either factor -- this is the mechanism
-behind frame-to-frame K jitter for a single physical camera. Solver's IntrinsicsLock deals with
-this today by overriding the RETURNED K after the fact, but that leaves K and R geometrically
-inconsistent (R was fit assuming the model's own, different, per-frame K).
+DA3's ray-pose path (DepthAnything3Net._process_ray_pose_estimation -> get_extrinsic_from_camray ->
+camray_to_caminfo -> compute_optimal_rotation_intrinsics_batch) solves a free per-frame homography H = Q @ L by
+RANSAC-weighted DLT and QL-decomposes it into a rotation Q and a triangular L that encodes (fx, fy, cx, cy).
+Nothing ties K and R together across frames, so per-frame noise lands in either factor and K jitters for a
+single physical camera. This module replaces the estimation in two ways:
 
-This module patches the estimation itself so K and R come out consistent, in two ways:
+  - fixed K (`set_lock`): the free homography solve is skipped and R is solved in closed form (Kabsch/Wahba)
+    against the known K.
 
-  - fixed mode (Solver.intrinsics_lock has a fixed_intrinsics K, known from frame 1): skip the
-    free homography solve entirely and directly solve for R via a closed-form Kabsch/Wahba fit
-    against the known K -- R is no longer free to reinterpret K's error as its own. Single pass,
-    since K never changes.
+  - shared K (`set_capture`, `joint_refit`; K unknown but constant over the recording): the pipeline runs every
+    submap's forward pass first with capture enabled, which stashes the raw ray-pose material of each call
+    (rays_origin, rays_target, weights, z_mask) while DA3's free K estimate is used meanwhile. `joint_refit`
+    then pools all free K estimates into one median and refits every frame's rotation against it with the same
+    closed-form solve, without a second forward pass. The camera center T is estimated independently of K and R
+    and is kept.
 
-  - two-phase joint calibration (--shared_intrinsics: K unknown but constant across the video):
-    natix_reality/ego/odometry/pipeline.py runs every submap's DA3 forward pass first (exactly one call per submap, same cost
-    as today) with capture enabled -- each call's raw ray-pose material (rays_origin/target/
-    weights/z_mask) is stashed instead of discarded, and DA3's own free per-frame K estimate is
-    used for that submap in the meantime (nothing is locked yet). Once every submap has been
-    seen, `joint_refit` pools every submap's free K estimate into a single median (far better
-    conditioned than an online running median that gives the first submap the least-refined
-    estimate) and refits every frame's rotation against it via the same closed-form Kabsch solve
-    -- cheap batched linear algebra reusing the already-captured data, no second network forward
-    pass. Camera center T is estimated independently of K/R (see camray_to_caminfo) and is
-    reused as-is; only K and R are replaced.
+Math: H = Q @ L. For a fixed L let s_i = normalize(L @ p_origin_i) (canonical ray through the known camera) and
+t_i = normalize(p_target_i) (the predicted ray). The Q that maps s_i to t_i and maximizes the confidence-weighted
+sum of dot products is the Kabsch/Wahba solution, from the SVD of the weighted cross-covariance matrix.
 
-Math: H = Q @ L (Q rotation, L the internal triangular "K"). Given L fixed/locked, define
-s_i = normalize(L @ p_origin_i) (canonical ray transformed by the known camera) and
-t_i = normalize(p_target_i) (network's own predicted ray, unchanged). The best-fit Q mapping
-s_i -> t_i (maximizing sum of confidence-weighted dot products) is the standard closed-form
-Kabsch/Wahba solution via SVD of the weighted cross-covariance matrix.
-
-Fragility note: this reaches into pinned internals of the `depth-anything-3` pip package
-(function names, argument order, and the exact L/Q matrix convention were all confirmed against
-the actual installed 0.1.1 wheel, not just upstream source) -- an upgrade of that package can
-silently break this file. Everything here is monkeypatched at import time; nothing is vendored.
+This reaches into internals of the pinned `depth-anything-3` package (function names, argument order and the
+L/Q matrix convention); a different version of that package can silently break it. The patch is applied at
+runtime by `install()`; nothing is vendored.
 """
 import numpy as np
 import torch
-
 from depth_anything_3.model import da3 as _da3
 from depth_anything_3.utils import ray_utils as _ray_utils
 
 _ORIGINAL_COMPUTE = _ray_utils.compute_optimal_rotation_intrinsics_batch
 _ORIGINAL_PROCESS = _da3.DepthAnything3Net._process_ray_pose_estimation
 
-# Set by DA3Backend immediately before model.inference(...) and cleared immediately after; the
-# capture fields are toggled separately by natix_reality/ego/odometry/pipeline.py around its whole first pass. Not thread-safe
-# -- relies on the pipeline processing one submap's forward pass at a time (true today).
+# Set by DA3Backend around model.inference(...); the capture fields are toggled by the pipeline around its first
+# pass. Not thread-safe: one forward pass at a time.
 _state = {
-    "mode": None, "K_pixel": None, "ref_wh": None, "width": None, "height": None,
+    "K_pixel": None, "ref_wh": None, "width": None, "height": None,
     "capture": False, "captured": [],
 }
 
 
-def set_lock(K_pixel, ref_wh, mode="fixed"):
-    """K_pixel: (3,3) array, the fixed K, calibrated for ref_wh=(width, height). Call before
-    backend.model.inference(...)."""
-    assert mode == "fixed"
-    _state["mode"] = mode
+def set_lock(K_pixel, ref_wh):
+    """Lock K to `K_pixel` (3, 3), calibrated for ref_wh = (width, height). Call before model.inference(...)."""
     _state["K_pixel"] = np.asarray(K_pixel, dtype=np.float64)
     _state["ref_wh"] = (float(ref_wh[0]), float(ref_wh[1]))
 
 
 def clear_lock():
-    _state["mode"] = None
     _state["K_pixel"] = None
     _state["ref_wh"] = None
     _state["width"] = None
@@ -76,58 +54,35 @@ def clear_lock():
 
 
 def set_capture(enabled):
-    """Toggles raw ray-pose material capture for the two-phase --shared_intrinsics joint fit.
-    Call with True before natix_reality/ego/odometry/pipeline.py's first pass over all submaps, False after -- this only stops
-    NEW entries from being captured; the buffer itself is untouched (joint_refit still needs to
-    read it after this call) and is only ever cleared by joint_refit itself once it's done, or
-    explicitly via clear_captured() if abandoning a capture pass early."""
+    """Enable or disable capturing the ray-pose material for the joint refit. Disabling only stops new
+    entries; the buffer is emptied by `joint_refit` or `clear_captured`."""
     _state["capture"] = enabled
 
 
 def clear_captured():
-    """Explicitly drops anything captured so far, e.g. on an early exit before joint_refit runs."""
+    """Drop everything captured so far (for an early exit before `joint_refit`)."""
     _state["captured"] = []
 
 
 def discard_last_capture():
-    """Pops the most recently captured entry -- for a forward pass that WAS captured (see
-    set_capture) but whose result is then rejected before ever being attached to a submap's
-    staged predictions, e.g. solver.py's loop-closure match_score check: infer_loop_closure_pair
-    runs the model (captured, since it goes through the same patched
-    compute_optimal_rotation_intrinsics_batch as any other call) before the caller knows whether
-    the match will pass the score threshold. Without this, a rejected loop closure leaves a
-    phantom entry in the capture buffer that no staged_predictions dict accounts for, and
-    joint_refit's captured-vs-expected count permanently desyncs by one (confirmed: this is the
-    root cause of "joint_refit: captured N entries but staged_predictions implies N-1").
+    """Drop the most recent captured entry.
 
-    Guarded on _state["capture"] so this is a safe no-op when capture isn't active (the common
-    non-two-phase case, or --two_phase's second/third pass) -- the caller doesn't need to know
-    whether the just-made forward pass was actually captured. Relies on the pipeline processing
-    one forward pass at a time (same non-thread-safety assumption as the rest of this module):
-    the loop-closure pair's own capture is always the module's only new entry since the
-    submap's own (already-kept) capture, so popping the last entry is always correct here.
+    A loop-closure pair is captured by its forward pass before the caller knows whether the match is kept;
+    for a rejected pair the entry must go, or the captured entries and the staged predictions get out of step
+    and `joint_refit` fails. A no-op when capture is off.
     """
     if _state["capture"] and _state["captured"]:
         _state["captured"].pop()
 
 
 def joint_refit(staged_predictions):
-    """Call once, after every submap (and any loop-closure pair) has been through
-    backend.infer_submap/infer_loop_closure_pair with capture enabled and NO lock active (so
-    each one used DA3's own free per-frame estimate). Mutates each dict in staged_predictions
-    (as returned by Solver.run_predictions -- already squeezed to plain numpy) in place:
+    """Refit K and R of all staged predictions against one consensus K, in place; returns that (3, 3) K.
 
-      1. Pools every submap's own free per-frame K estimate (predictions["intrinsic"], already
-         computed during the capture pass -- no need to recompute) into a single median. Loop-
-         closure frames are excluded from this median: their 2-view estimate is noisier than a
-         full submap's and shouldn't skew the consensus used for every frame.
-      2. Refits every frame's rotation (submap and loop-closure alike) against that one
-         consensus K, via the closed-form Kabsch solve, using the raw ray-pose data captured
-         during the (already-run) forward passes -- no second network forward pass.
-      3. Each frame's own camera center T is preserved exactly (estimated independently of K/R,
-         see camray_to_caminfo, so refitting R doesn't invalidate it).
-
-    Returns the final (3, 3) consensus K. Clears the capture buffer.
+    Call after every submap (and loop-closure pair) went through the backend with capture enabled and no lock.
+    `staged_predictions` are the dicts of Solver.run_predictions (numpy). The consensus K is the median of the
+    free per-frame estimates of the regular submaps (the noisier 2-view loop-closure estimates are excluded).
+    Every frame's rotation, loop-closure frames included, is then refit against it from the captured ray-pose
+    data; camera centers are untouched. Empties the capture buffer.
     """
     captured = _state["captured"]
 
@@ -166,9 +121,8 @@ def joint_refit(staged_predictions):
 
 
 def _refit_one(intrinsic, extrinsic, entry, K_final):
-    """intrinsic: (S,3,3), extrinsic: (S,3,4) c2w numpy arrays (Solver.run_predictions'
-    convention). entry: this call's captured raw ray-pose material. Returns (new_intrinsic,
-    new_extrinsic) with K_final broadcast and R refit via Kabsch; T (translation) is untouched."""
+    """Broadcast K_final over the (S, 3, 3) intrinsics and refit R of the (S, 3, 4) camera-to-world extrinsics
+    from the call's captured ray-pose `entry`; the camera center is kept. Returns (intrinsic, extrinsic)."""
     width, height = entry["width"], entry["height"]
     f0, f1, pp0, pp1 = _build_L_scalars(K_final, (width, height), width, height)
     R_final = _solve_locked(entry["rays_origin"], entry["rays_target"], entry["weights"], entry["z_mask"],
@@ -188,10 +142,9 @@ def _refit_one(intrinsic, extrinsic, entry, K_final):
 
 
 def _build_L_scalars(K_pixel, ref_wh, width, height):
-    """Converts a pixel-space K (calibrated for ref_wh) into the (f0, f1, pp0, pp1) scalars
-    DA3's internal "imw=imh=2.0" normalized-plane convention uses, for a call whose actual
-    resized resolution is (width, height). Inverse of da3.py's
-    `_process_ray_pose_estimation`'s own pred_intrinsic[...] = .../2*width etc conversion."""
+    """Convert a pixel K (calibrated for ref_wh) into the (f0, f1, pp0, pp1) scalars of DA3's normalized-plane
+    convention (image width = height = 2), for a call at the resolution (width, height). Inverse of the
+    conversion in DA3's `_process_ray_pose_estimation`."""
     ref_w, ref_h = ref_wh
     sx, sy = width / ref_w, height / ref_h
     fx, fy = K_pixel[0, 0] * sx, K_pixel[1, 1] * sy
@@ -204,10 +157,9 @@ def _build_L_scalars(K_pixel, ref_wh, width, height):
 
 
 def _kabsch_batch(s, t, w):
-    """s, t: (B, N, 3) unit vectors; w: (B, N) non-negative weights. Returns R: (B, 3, 3)
-    maximizing sum_n w[b,n] * (R[b] @ s[b,n]) . t[b,n], the standard closed-form Kabsch/Wahba
-    rotation-alignment solution (computed in float32 regardless of input dtype -- SVD support/
-    stability for fp16/bf16 is inconsistent, and this is cheap relative to the network forward)."""
+    """Kabsch/Wahba rotation. s, t: (B, N, 3) unit vectors; w: (B, N) non-negative weights.
+    Returns R (B, 3, 3) maximizing sum_n w[b, n] * (R[b] @ s[b, n]) . t[b, n]. Computed in float32, since SVD
+    support for fp16/bf16 is inconsistent."""
     orig_dtype = s.dtype
     s32, t32, w32 = s.float(), t.float(), w.float()
     wn = w32 / w32.sum(dim=-1, keepdim=True).clamp_min(1e-8)
@@ -222,9 +174,9 @@ def _kabsch_batch(s, t, w):
 
 
 def _solve_locked(rays_origin, rays_target, weights, z_mask, f0, f1, pp0, pp1):
-    """Mirrors the preprocessing in the original compute_optimal_rotation_intrinsics_batch
-    (z-divide by the 3rd/depth component, keep only the first 2 dims) but replaces the free
-    RANSAC homography + QL decomposition with the closed-form fit against a KNOWN L."""
+    """Rotations fit against a known L. Preprocesses like DA3's compute_optimal_rotation_intrinsics_batch
+    (divide by the third component, keep two dimensions) but replaces its RANSAC homography and QL
+    decomposition by the closed-form fit."""
     device, dtype = rays_origin.device, rays_origin.dtype
     B, N, _ = rays_origin.shape
     ro, rt = rays_origin.clone(), rays_target.clone()
@@ -249,10 +201,10 @@ def _patched_compute(
     rays_origin, rays_target, z_threshold=1e-4, reproj_threshold=0.2, weights=None,
     n_sample=None, n_iter=100, num_sample_for_ransac=8, rand_sample_iters_idx=None,
 ):
-    mode = _state["mode"]
+    locked = _state["K_pixel"] is not None
     capture = _state["capture"]
 
-    if mode is None and not capture:
+    if not locked and not capture:
         return _ORIGINAL_COMPUTE(
             rays_origin, rays_target, z_threshold=z_threshold, reproj_threshold=reproj_threshold,
             weights=weights, n_sample=n_sample, n_iter=n_iter,
@@ -260,9 +212,8 @@ def _patched_compute(
         )
 
     assert weights is not None, "weights must be provided"
-    # Replicate the original function's z-mask + IN-PLACE weight zeroing exactly: the caller
-    # (camray_to_caminfo) reuses this same `weights`/`confidence` tensor afterward for its
-    # camera-center (T) estimate and relies on this mutation regardless of which path runs here.
+    # Same z-mask and in-place zeroing of `weights` as the original function: the caller (camray_to_caminfo)
+    # reuses that tensor for the camera-center estimate and relies on the mutation on every path.
     z_mask = torch.logical_and(
         torch.abs(rays_target[:, :, 2]) > z_threshold, torch.abs(rays_origin[:, :, 2]) > z_threshold
     )
@@ -278,8 +229,8 @@ def _patched_compute(
             "height": _state["height"],
         })
 
-    if mode is None:
-        # Capture-only: still use DA3's own free estimate for this (soon to be refit) call.
+    if not locked:
+        # capture only: this call keeps DA3's own free estimate until the joint refit
         return _ORIGINAL_COMPUTE(
             rays_origin, rays_target, z_threshold=z_threshold, reproj_threshold=reproj_threshold,
             weights=weights, n_sample=n_sample, n_iter=n_iter,
@@ -297,13 +248,12 @@ def _patched_compute(
 
 
 def _patched_process(self, output, height, width):
-    if _state["mode"] is not None or _state["capture"]:
+    if _state["K_pixel"] is not None or _state["capture"]:
         _state["width"], _state["height"] = width, height
     return _ORIGINAL_PROCESS(self, output, height, width)
 
 
 def install():
-    """Idempotent -- safe to call more than once (always reassigns to the same wrappers, which
-    close over the ORIGINAL functions captured once at module import time)."""
+    """Install the patched functions into DA3. Idempotent."""
     _ray_utils.compute_optimal_rotation_intrinsics_batch = _patched_compute
     _da3.DepthAnything3Net._process_ray_pose_estimation = _patched_process

@@ -10,10 +10,10 @@ TRAJ_ROOT = os.environ.get("TRAJ_ROOT", "/capstor/store/cscs/swissai/ab036/proce
 SAMPLE_MANIFEST = os.environ.get(
     "SAMPLE_MANIFEST", "/capstor/store/cscs/swissai/ab036/processed_datasets/natix/manifest/samples_24fps.parquet")
 
-# durable records of the post-processing stages (qc csv, depth-step manifest, integration log, logs, backups)
+# records of the post-processing stages (quality-control csv, depth-scale manifest, integration log, logs)
 PIPELINE_DIR = os.path.join(TRAJ_ROOT, "_pipeline")
 
-# Stage 1 appends one row per processed recording here; the stages after it read it.
+# Stage 1 appends one row per processed recording here; the later stages read it.
 RUNS_FILE = os.path.join("_pipeline", "ego_runs.jsonl")
 
 

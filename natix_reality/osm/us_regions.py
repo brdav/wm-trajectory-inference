@@ -1,18 +1,9 @@
-"""Approximate geographic centroids of US states/DC, used to order OSM-region candidates by
-proximity to a clip's own GPS fixes -- see natix_reality/osm/regions.py's `region_candidates`.
+"""Approximate centroids (lat, lon) of the US states and DC.
 
-Motivation: natix dataset clips are sometimes filed under the wrong state folder (confirmed on
-several real clips: e.g. a clip under "Virginia" whose GPS fixes are actually in San Diego,
-California; one under "Rhode Island" actually near Concord, New Hampshire). The folder name is
-therefore not a reliable region label. These centroids let region selection instead be driven by
-where a clip's GPS fixes actually are, trying the nearest state(s) first and falling through
-(via align_trajectory_to_roads's existing fallback-region mechanism) until one actually has roads
-nearby -- self-correcting regardless of how the clip happens to be filed.
-
-Values are approximate (each within roughly half a degree of the state's true geographic center)
--- precision doesn't matter much here since they only decide try-order among candidates that are
-each independently verified against the real road network before being accepted; a rough centroid
-just means a few extra (cheap, indexed) probes before landing on the right state.
+Used by natix_reality/osm/regions.py to order OSM region candidates by distance from a recording's GPS fixes.
+The folder a recording is filed under is not always its true state, so the region follows the GPS fixes. Precision
+is irrelevant: the centroids only set the order in which candidates are tried, and each candidate is verified
+against the road network.
 """
 
 US_STATE_CENTROIDS = {
@@ -36,22 +27,3 @@ US_STATE_CENTROIDS = {
     "Wyoming": (43.0, -107.5),
 }
 
-
-def nearest_states(lat, lon, candidates=None):
-    """Returns state names from `candidates` (default: all of US_STATE_CENTROIDS), ordered by
-    approximate distance from (lat, lon) -- nearest first. Distance is a simple equirectangular
-    approximation (good enough for ordering purposes, see module docstring), not true geodesic
-    distance.
-    """
-    import math
-
-    names = candidates if candidates is not None else US_STATE_CENTROIDS.keys()
-    coslat = math.cos(math.radians(lat))
-
-    def dist2(name):
-        clat, clon = US_STATE_CENTROIDS[name]
-        dlat = lat - clat
-        dlon = (lon - clon) * coslat
-        return dlat * dlat + dlon * dlon
-
-    return sorted(names, key=dist2)

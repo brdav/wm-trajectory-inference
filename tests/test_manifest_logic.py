@@ -1,4 +1,4 @@
-"""Cross-check, adjudication, pose_source and the release row / arrays (natix_reality/ego/export.py). CPU only."""
+"""Depth cross-check, pose source and release row / arrays of the export (natix_reality.ego.export). CPU only."""
 import numpy as np
 import pytest
 
@@ -32,7 +32,7 @@ class TestScaleCheck:
         assert U.scale_check(gps, m, state)["verdict"] == "unavailable"
 
     def test_noisy_depth_needs_whole_iqr_outside_to_contradict(self):
-        # median ratio 0.5 (clearly outside) but IQR straddles the band -> not contradicted
+        # median ratio 0.5 (clearly outside) but the IQR straddles the band: not contradicted
         straddle = U.scale_check(1.0, depth_record(0.5, iqr=0.6, p25=0.3, p75=0.9), None)
         assert straddle["confidence"] == "low" and straddle["verdict"] == "ambiguous"
         outside = U.scale_check(1.0, depth_record(0.4, iqr=0.6, p25=0.3, p75=0.6), None)
@@ -63,7 +63,8 @@ class TestAdjudicate:
         assert U.adjudicate(chk, q) is None
 
 
-def row(route, scale_reason=None, verdict=None, adjudication=None, source=None, reason=None, status=None, slam_reason=None):
+def row(route, scale_reason=None, verdict=None, adjudication=None, source=None, reason=None, status=None,
+        slam_reason=None):
     return {
         "clip_id": "x.mp4", "ok": True,
         "qc": dict(route=route, scale_reason=scale_reason, slam_reason=slam_reason),
@@ -91,10 +92,11 @@ class TestPoseSource:
         assert U.pose_source(r) == expected
 
 
-
-
 class TestMetricScaleEntry:
-    qc = lambda self, route, **kw: dict(route=route, **kw)
+    @staticmethod
+    def qc(route, **kw):
+        return dict(route=route, **kw)
+
     depth = dict(ok=True, scale=2.0, scale_p25=1.9, scale_p75=2.1, scale_rel_iqr=0.05, n_frames_used=40)
 
     def test_gps_scale_only(self):
@@ -122,26 +124,29 @@ class TestMetricScaleEntry:
 
     def test_scale_check_contradicted_without_adjudication(self):
         qc = self.qc("needs_scale_check", scale_reason="len_ratio_low", fused_over_gps_len=0.6)
-        entry, chk = U.metric_scale_entry(qc, 1.0, dict(self.depth, scale=3.0, scale_p25=2.9, scale_p75=3.1), None, False)
+        depth = dict(self.depth, scale=3.0, scale_p25=2.9, scale_p75=3.1)
+        entry, chk = U.metric_scale_entry(qc, 1.0, depth, None, False)
         assert chk["verdict"] == "contradicted" and entry["status"] == "scale_contradicted"
         assert entry["gps_fusion_scale"] == 1.0 and entry["depth_scale"] == 3.0
 
     def test_scale_check_contradicted_but_gps_length_supports_fused(self):
         qc = self.qc("needs_scale_check", scale_reason="map_match_error_high", fused_over_gps_len=1.0)
-        entry, chk = U.metric_scale_entry(qc, 1.0, dict(self.depth, scale=3.0, scale_p25=2.9, scale_p75=3.1), None, False)
+        depth = dict(self.depth, scale=3.0, scale_p25=2.9, scale_p75=3.1)
+        entry, chk = U.metric_scale_entry(qc, 1.0, depth, None, False)
         assert chk["adjudication"] == "gps_length_supports_fused" and entry == {"source": "gps_fusion", "scale": 1.0}
 
 
 class TestUpdateRow:
     def base(self):
-        return {"clip_id": "x.mp4", "ok": True, "scale_check": {"verdict": "stale"}}
+        return {"clip_id": "x.mp4", "ok": True}
 
     def test_qc_rejects_gps_scale(self):
         r = self.base()
-        cat = U.update_row(r, dict(route="needs_metric_scale", scale_reason="longer_than_gps"), "v1", 1.5, None, None, False)
+        qc = dict(route="needs_metric_scale", scale_reason="longer_than_gps")
+        cat = U.update_row(r, qc, "v1", 1.5, None, None, False)
         assert cat == "failed" and r["metric_scale"]["reason"] == "gps_scale_rejected_by_qc"
         assert r["qc"]["version"] == "v1" and r["pose_source"] == "none"
-        assert "scale_check" not in r  # the stale cross-check is dropped
+        assert "scale_check" not in r
 
     def test_use_fused_row(self):
         r = self.base()
@@ -149,7 +154,7 @@ class TestUpdateRow:
         assert cat == "gps_fusion" and (r["pose_source"], r["pose_source_reason"]) == ("fused", "gps_fusion")
 
     def test_row_without_qc_gets_no_pose_source(self):
-        r = {"clip_id": "x.mp4", "ok": True}  # as written by batch.py
+        r = {"clip_id": "x.mp4", "ok": True}  # a run record without QC row
         U.update_row(r, None, "v1", None, None, None, False)
         assert "qc" not in r and "pose_source" not in r and r["metric_scale"]["status"] == "not_attempted"
 
@@ -175,12 +180,14 @@ class TestReleaseRow:
         assert o["checks"]["depth_check"] is None and o["calibrated"] is True and o["n_keyframes"] == 200
 
     def test_scaled_has_no_position_on_the_map(self):
-        o = U.release_row(self.internal("metric", "no_fused_poses", metric_scale={"source": "metric_depth", "scale": 3.0}))
+        metric_scale = {"source": "metric_depth", "scale": 3.0}
+        o = U.release_row(self.internal("metric", "no_fused_poses", metric_scale=metric_scale))
         assert (o["status"], o["scale"], o["scale_source"]) == ("scaled", 3.0, "depth")
         assert o["osm_region"] is None and o["map_match_error_m"] is None
 
     def test_cross_check_is_reported(self):
-        o = U.release_row(self.internal("fused", "gps_confirmed_by_depth", scale_check={"ratio": 1.1, "verdict": "confirmed"}))
+        check = {"ratio": 1.1, "verdict": "confirmed"}
+        o = U.release_row(self.internal("fused", "gps_confirmed_by_depth", scale_check=check))
         assert o["checks"]["depth_gps_ratio"] == 1.1 and o["checks"]["depth_check"] == "confirmed"
 
     def test_static_and_failed(self):

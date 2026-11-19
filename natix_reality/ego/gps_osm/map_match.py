@@ -1,21 +1,13 @@
-"""OSM road-network and map-matching-2 helpers used internally by
-natix_reality.ego.gps_osm.gps_fusion.align_trajectory_to_roads to map-match a trajectory's own shape against real
-roads -- see that function's docstring for how these two pieces (build_network, run_map_match)
-fit into its iterative refinement.
+"""OSM road network and map matching for `alignment.align_trajectory_to_roads`.
 
-Uses map-matching-2 (https://github.com/addy90/map-matching-2), an MDP (value-iteration, by
-default) / HMM map-matcher whose reward already accounts for route length, azimuth, turn, and
-direction consistency against the input track -- unlike a plain distance-only HMM (e.g. fmm's
-STMATCH, used here previously), it doesn't need a raw candidate edge to be force-connected to the
-next one through whatever the network graph's shortest path happens to be: a route that would
-require a long unrelated detour is simply reward-penalized (and by default, `--skip-errors`
-leaves a gap there instead of forcing a bad connection).
-
-CLI-only (no Python bindings), so this module shells out to the `map_matching_2` binary (built
-from source in the Docker image, see Dockerfile) rather than calling into it in-process.
+`build_network` crops the roads around a recording from a pre-downloaded region extract and prepares them for
+map-matching-2 (https://github.com/addy90/map-matching-2); `run_map_match` matches a track to that network. The
+matcher scores routes by length, azimuth, turns and direction consistency and leaves a gap instead of forcing a
+long detour. It is a command-line tool without Python bindings, so it is called as the `map_matching_2` binary.
 """
 import csv
 import datetime
+import json
 import os
 import shutil
 import sqlite3
@@ -29,14 +21,9 @@ from shapely.ops import linemerge
 
 MM2_BINARY = os.environ.get("MM2_BINARY", "map_matching_2")
 
-# Fallback query for build_network's profile="manual_drivable" -- see its own docstring for why
-# this exists: --osm-profile car applies its own undocumented access/oneway filtering (not
-# controllable via --osm-query/--osm-filter/--osm-oneway) that can exclude the correct road
-# entirely on real access-restricted streets (tram/PSV-designated lanes, access:lanes=no, etc.),
-# forcing a detour through whatever remains unrestricted. This query keeps the same drivable
-# highway *types* car would use, but skips that implicit restriction -- appropriate as a fallback
-# since matching what a GPS trace shows a vehicle actually did matters more here than legal
-# access semantics, but weaker as a default (it also accepts genuinely inaccessible roads).
+# Query of the "manual_drivable" profile. The "car" profile applies its own access and oneway filtering, which
+# can drop the road actually driven (e.g. tram or bus lanes). This query keeps the same drivable highway types
+# without that filtering: weaker as a default (it also accepts inaccessible roads), useful as a fallback.
 DRIVABLE_OSM_QUERY = (
     "false"
     "|true,highway=motorway|true,highway=trunk|true,highway=primary"
@@ -46,20 +33,15 @@ DRIVABLE_OSM_QUERY = (
     "|true,highway=secondary_link|true,highway=tertiary_link"
 )
 
-# Degrees-per-meter at the equator; longitude is additionally scaled by cos(latitude) below.
-# Not precise, and doesn't need to be, since map_buffer_m already has its own margin (see
-# align_trajectory_to_roads).
+# Meters per degree of latitude (longitude is additionally scaled by cos(latitude)). Approximate on purpose:
+# the crop radius carries its own margin.
 _METERS_PER_DEGREE = 111_320.0
 
 
 def _parse_osm_edges(osm_path, to_utm):
-    """Parses the raw OSM XML at osm_path into a list of shapely LineStrings (projected to UTM
-    meters via to_utm) -- one per `highway` way -- for a plotted gray road-network backdrop
-    (the plotting script that used it was removed). Not used by matching itself (map-matching-2's own --prepare
-    reads the OSM XML directly); this is a lightweight, dependency-free (stdlib ElementTree)
-    stand-in for what osmnx/geopandas used to hand back from this module's previous fmm-based
-    implementation.
-    """
+    """The `highway` ways of the OSM XML at osm_path as shapely LineStrings in UTM meters (via to_utm).
+
+    Only used to tell whether the crop contains any road; matching reads the XML itself."""
     tree = ET.parse(osm_path)
     root = tree.getroot()
     nodes = {}
@@ -81,24 +63,17 @@ def _parse_osm_edges(osm_path, to_utm):
 
 
 def _spatial_index_path(region_pbf_path):
+    """Where the spatial index of a region extract is cached: next to the extract."""
     return region_pbf_path + ".spatial_index.sqlite"
 
 
 def _build_spatial_index(region_pbf_path, index_path):
-    """One-time (per region, ever) pass over region_pbf_path's highway ways, building a SQLite
-    R-tree spatial index of each way's own bounding box alongside its node ids/locations/tags.
-    Costs about as much as a single linear scan of the file (unavoidable: PBF itself has no
-    spatial index) -- but unlike re-scanning per tile, this is paid exactly once per region,
-    after which _query_bbox's lookups are effectively instant regardless of how many different
-    tiles are ever queried, including ones not known about yet. Measured directly: 51s to build
-    for a 139MB country file, vs. a 0.002s indexed query afterward (~15,000x faster than the
-    equivalent full re-scan).
+    """Build a SQLite R-tree index of the highway ways of region_pbf_path (bounding box, node ids and locations,
+    tags), written atomically to index_path.
 
-    Requires the `osmium` package (pip install osmium) to be importable -- not a hard dependency
-    of the rest of this module, only needed for the local-extraction path (region_pbf_path).
+    A PBF file has no spatial index, so one full scan is needed; afterwards a bounding-box lookup takes
+    milliseconds, whichever area is queried. Needs the `osmium` package.
     """
-    import json
-
     import osmium
 
     tmp_path = index_path + ".building"
@@ -132,22 +107,18 @@ def _build_spatial_index(region_pbf_path, index_path):
     os.replace(tmp_path, index_path)
 
 
-
 def _extract_local_bbox(region_pbf_path, south, west, north, east, osm_path):
-    """Crop the given WGS84 bbox's highway ways (+ their nodes) out of an already-downloaded
-    whole-region OSM extract (a Geofabrik country/state .osm.pbf -- see
-    natix_reality/osm/download_extracts.py), via a SQLite R-tree spatial index built once per region
-    (see _build_spatial_index) and cached alongside the .osm.pbf itself, and save as OSM XML at
-    osm_path. No network access at all.
-    """
-    import json
+    """Write the highway ways (and their nodes) inside the WGS84 bbox from the region extract to osm_path as OSM XML.
 
+    Uses the region's SQLite R-tree index (see _build_spatial_index), built on first use and cached next to
+    the extract. No network access.
+    """
     import osmium
 
     index_path = _spatial_index_path(region_pbf_path)
     if not os.path.exists(index_path):
-        print(f"_extract_local_bbox: building spatial index for {region_pbf_path} "
-              f"(one-time, reused by every future tile in this region)...", flush=True)
+        print(f"_extract_local_bbox: building spatial index for {region_pbf_path} (one-time per region)...",
+              flush=True)
         _build_spatial_index(region_pbf_path, index_path)
 
     con = sqlite3.connect(index_path)
@@ -158,14 +129,7 @@ def _extract_local_bbox(region_pbf_path, south, west, north, east, osm_path):
 
     tmp_path = osm_path[:-len(".osm")] + ".building.osm" if osm_path.endswith(".osm") else osm_path + ".building"
     if os.path.exists(tmp_path):
-        # A previous attempt at this exact clip crashed (whole-process kill, e.g. a transient
-        # Lustre-triggered SIGBUS/SIGKILL -- confirmed on real clips) between creating this temp
-        # file and the os.replace below, leaving it behind. osmium.SimpleWriter refuses to open
-        # an already-existing path, so without this a stale leftover here would permanently
-        # block every future retry of this clip with an opaque "RuntimeError: Open failed ...
-        # File exists" -- confirmed: this was happening on 4 real clips. Safe to remove: it's
-        # always mid-write scratch, never the finished osm_path itself (only reached via
-        # os.replace at the end of this function).
+        # leftover of an interrupted earlier attempt; osmium.SimpleWriter refuses to open an existing path
         os.remove(tmp_path)
     written_nodes = {}
     with osmium.SimpleWriter(tmp_path) as writer:
@@ -186,16 +150,8 @@ def _extract_local_bbox(region_pbf_path, south, west, north, east, osm_path):
 
 
 def trim_osm_network_cache(network_dir):
-    """Call once GPS fusion for a clip has finished (success or failure): deletes everything
-    under network_dir EXCEPT network.osm itself. The prepared*/ graphs, tracks.csv, and
-    results/ are pure map_matching_2 working files with no lasting value once fusion is done --
-    `--prepare` costs milliseconds to rebuild from network.osm, and network.osm itself is
-    trivial to re-crop from the region PBF's own spatial index (see build_network's docstring)
-    -- but network.osm is still kept (a plotting script that has since been removed read it;
-    nothing in the pipeline reads it now), and it's the cheapest piece to keep around
-    (a few hundred KB vs. the prepared binary graphs, which are usually the bulk of this
-    directory). No-op if network_dir doesn't exist (e.g. GPS fusion was never attempted).
-    """
+    """Delete everything in network_dir except network.osm (the prepared graphs, tracks and match results are
+    working files of the matcher). No-op if network_dir does not exist."""
     network_dir = str(network_dir)
     if not os.path.isdir(network_dir):
         return
@@ -212,40 +168,19 @@ def trim_osm_network_cache(network_dir):
                 pass
 
 
-def build_network(center_lat, center_lon, map_buffer_m, to_utm, network_dir, region_pbf_path,
-                   profile="car"):
-    """Fetch OSM ways around the clip (if not already cached from a previous call within THIS
-    clip's own network_dir -- e.g. this function's own iterative refinement loop, or a later
-    plotting script pointed at the same output) and prepare them into map-matching-2's own binary
-    network format.
+def build_network(center_lat, center_lon, map_buffer_m, to_utm, network_dir, region_pbf_path, profile="car"):
+    """Crop the OSM ways around a recording and prepare them for map-matching-2, caching in network_dir.
 
-    No cross-clip cache sharing: earlier versions of this function shared network.osm/prepared
-    across clips via a coarse lat/lon tile grid, to amortize --prepare's cost over more clips per
-    fetch. That doesn't hold once region_pbf_path's spatial index exists (see
-    _extract_local_bbox) -- an indexed crop costs milliseconds regardless of whether it's shared,
-    and sharing a tile sized generously enough for one clip risked silently under-covering a
-    different, bigger-need clip mapped to the same grid cell. Every clip's own precise
-    map_buffer_m is used directly instead.
+    The crop (map_buffer_m around the centre) is taken locally from region_pbf_path, a pre-downloaded region
+    extract (natix_reality/osm/download_extracts.py), and cached as network.osm; the prepared graph is cached
+    per profile.
 
-    region_pbf_path: pre-downloaded whole-region extract (see natix_reality/osm/download_extracts.py)
-    to crop locally -- see _extract_local_bbox. Required: this project's whole dataset has one
-    downloaded+indexed for every country/state it spans (see natix_reality/osm/download_extracts.py),
-    so there's no other source to fall back to.
+    profile: "car" imports with map-matching-2's car profile (with its own access filtering);
+    "manual_drivable" imports the drivable highway types of DRIVABLE_OSM_QUERY without that filtering. See
+    alignment._match_gps_route for how the two are used.
 
-    profile: "car" (default) imports via map-matching-2's own --osm-profile car, which also
-    applies its own undocumented access/oneway filtering -- usually correct (real access
-    restrictions genuinely should exclude a road from car routing), but confirmed on two real
-    clips to sometimes exclude the *correct* road entirely (tram/PSV-designated lanes,
-    access:lanes=no, etc.), forcing a detour through whatever remains unrestricted. "manual_drivable"
-    imports the same drivable highway types via --osm-profile manual with an explicit query
-    (DRIVABLE_OSM_QUERY), skipping that implicit filtering -- see align_trajectory_to_roads for
-    how it's used strictly as a fallback, not a default (it's weaker: no access-restriction
-    awareness at all). Cached separately from the "car" prepared network (different subdirectory)
-    so both can coexist for the same clip without re-preparing.
-
-    Returns (prepared_dir, edges): prepared_dir is what --match's own --input expects; edges is a
-    list of shapely LineStrings (UTM meters) for the plotted road-network backdrop only (see
-    _parse_osm_edges) -- not used for matching itself.
+    Returns (prepared_dir, edges): prepared_dir is the matcher's --input; edges are the roads of the crop as
+    shapely LineStrings (UTM meters), empty if the crop has none.
     """
     os.makedirs(network_dir, exist_ok=True)
     osm_path = os.path.join(network_dir, "network.osm")
@@ -284,13 +219,11 @@ def build_network(center_lat, center_lon, map_buffer_m, to_utm, network_dir, reg
 
 
 def _snap_points_to_line(points_en, line):
-    """Each input point's own position on `line` (a shapely LineString), found by projecting the
-    point onto it and clamping the arc-length offset to be non-decreasing from the previous
-    point's -- so a point can never snap backwards relative to the direction of travel already
-    established by earlier points. Returns (snapped, dev): dev is the distance (m) that snap
-    moved it. Mirrors this module's previous fmm-based per-point snapping (see git history) --
-    map-matching-2's own per-point output isn't used here since it targets the *matched/simplified*
-    track, not every raw input point.
+    """Each point's position on `line` (a shapely LineString): its projection with the arc-length offset clamped
+    to be non-decreasing, so a point never snaps backward relative to the travel direction.
+
+    Returns (snapped, dev): dev is the distance (m) each point moved. The matcher's own output is not used
+    because it describes the simplified matched track, not every input point.
     """
     snapped = np.full((len(points_en), 2), np.nan)
     dev = np.full(len(points_en), np.nan)
@@ -305,22 +238,14 @@ def _snap_points_to_line(points_en, line):
 
 
 def run_map_match(points_en, timestamps_s, prepared_dir, to_wgs84, to_utm, network_dir):
-    """Run map-matching-2 and derive each point's on-road position from its own matched route.
+    """Map-match a track with map-matching-2 and snap each point onto the matched route.
 
-    Returns (snapped, dev, matched_line): matched_line is the complete matched route (a shapely
-    LineString, in the same UTM meters frame as points_en). snapped is each input point's own
-    position on that route (see _snap_points_to_line). dev is the distance (m) that snap moved
-    it. All three are None if map-matching-2 aborted the match or returned no geometry at all
-    (e.g. no candidate edge found anywhere near the track).
+    Returns (snapped, dev, matched_line): matched_line is the matched route (a shapely LineString in the UTM
+    frame of points_en), snapped is each point's position on it and dev the distance (m) it moved (see
+    _snap_points_to_line). All three are None if the match aborted or has no geometry.
 
-    `--skip-errors` (map-matching-2's default) can leave gaps in the matched route rather than
-    forcing a bad connection through them (unlike fmm's STMATCH, which always force-connects the
-    complete route -- the actual cause of the spurious-detour issue this replaces); a gappy
-    result comes back as a WKT MULTILINESTRING, which is merged back into one LineString via
-    shapely.ops.linemerge, falling back to just its longest component if segments remain
-    genuinely disconnected (e.g. the track crossed an isolated part of the network) -- an
-    imperfect stand-in for a real gap, but consistent with every caller here expecting one
-    continuous line.
+    A match with gaps comes back as a MULTILINESTRING; it is merged into one LineString, or reduced to its
+    longest part if the pieces stay disconnected.
     """
     tracks_path = os.path.join(network_dir, "tracks.csv")
     results_dir = os.path.join(network_dir, "results")
@@ -356,9 +281,7 @@ def run_map_match(points_en, timestamps_s, prepared_dir, to_wgs84, to_utm, netwo
     try:
         match_geom = shapely_wkt.loads(rows[0]["match"])
     except Exception:
-        # map_matching_2 represents "no usable match" (e.g. match_length=0) as the malformed
-        # "LINESTRING()" rather than valid-WKT "LINESTRING EMPTY" -- same outcome as the aborted/
-        # empty-match checks above, just caught later once GEOS actually rejects the syntax.
+        # "no usable match" is written as the malformed "LINESTRING()", which GEOS rejects
         return None, None, None
     if isinstance(match_geom, MultiLineString):
         merged = linemerge(match_geom)

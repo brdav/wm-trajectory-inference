@@ -1,6 +1,9 @@
-"""Aerial imagery from bulk GeoTIFF sheets listed in a WFS index (Poland, GUGiK; the WMS/WMTS forbid harvesting, the sheets are the
-bulk route). Sheets (25 cm, 1:5000, ~2.3 x 2.1 km, ~35 MB) are downloaded once into <cache>/_sheets/<source>/ and painted with
-cog.paint_tiles. Only RGB sheets at 0.2-0.5 m/px are used (CIR = false colour; the 10 cm sheets are ~300 MB), newest year first.
+"""Aerial imagery from bulk GeoTIFF sheets listed in a WFS index (Poland, GUGiK: the WMS/WMTS forbid harvesting, so the
+bulk download is used).
+
+The sheets (25 cm, 1:5000, about 2.3 x 2.1 km, about 35 MB) are downloaded once into <cache>/_sheets/<source>/ and
+painted with cog.paint_tiles. Only RGB sheets at 0.2-0.5 m/px are used (CIR is false colour; the 10 cm sheets are
+very large), newest year first.
 """
 import re
 import threading
@@ -17,6 +20,7 @@ _locks, _glock = {}, threading.Lock()
 
 
 def _field(block, k):
+    """Text of the <gugik:k> element of a WFS feature, or None."""
     m = re.search(rf"<gugik:{k}>([^<]*)<", block)
     return m.group(1) if m else None
 
@@ -70,6 +74,7 @@ def fetch_sheet(url, root, sess, tries=5):
 
 
 def render_tiles(cache, source, z, tiles, sess):
+    """Tiles of a "sheets" source -> {(x, y): jpeg bytes or None}; downloads the sheets covering them first."""
     sheets_dir = Path(cache) / "_sheets" / source
     urls = find_sheets(cog.window_bbox_lonlat(z, tiles), sess)
     return cog.paint_tiles(z, tiles, (fetch_sheet(u, sheets_dir, sess) for u in urls))

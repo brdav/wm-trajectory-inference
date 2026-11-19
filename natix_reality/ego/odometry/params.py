@@ -1,12 +1,12 @@
-"""SLAM settings. Kept apart from pipeline.py because that module imports torch, and the batch driver
-must set its thread-count environment variables before torch is first imported."""
+"""Settings of the visual odometry. Kept apart from pipeline.py because that module imports torch, and the
+batch driver must set its thread-count environment variables before torch is first imported."""
 from dataclasses import dataclass
 
 
 @dataclass
 class SlamParams:
-    """SLAM settings shared by every clip of a run. Defaults are the production settings."""
-    model_backend: str = "da3"                           # "vggt" or "da3" (rationale: memory/backend-choice.md)
+    """Settings shared by every recording of a run. The defaults are the production settings."""
+    model_backend: str = "da3"                           # "vggt" or "da3"
     da3_checkpoint: str = "depth-anything/DA3-GIANT-1.1"  # local dir or Hugging Face repo id; da3 only
     use_ray_pose: bool = True                            # da3 only; required by fixed/shared intrinsics
     ref_view_strategy: str = "middle"                    # da3 only: how DA3 picks the reference view of a submap

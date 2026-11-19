@@ -1,15 +1,21 @@
-"""Text description of what a forward-facing camera on the ego car would see along its next 5 s: the road it drives on
-(class, one-way, lanes, speed limit), the traffic controls and crossings it passes, and the manoeuvre. Built from the
-same rendered scene as the map image (`MapRenderer.render(...)["scene"]`), so the text and the image never disagree.
+"""Road-topology description: fixed rules (no model) that turn the OpenStreetMap scene around a segment into text.
 
-Two products per sample: `describe_route` -> a JSON-serialisable dict (authoritative, stored in the session zip's
-text.jsonl) and `caption` -> a sentence generated from that dict only (so captions can be remade from the stored JSON).
+For the road along the ego trajectory of a segment the description gives the location (nearest city, town or village
+and the country), the driving side, road class, one-way, lanes, speed limit, tunnel, where the road changes, the
+maneuver (straight, slightly bending, turning, U-turn), and the traffic controls and junctions facing the direction of
+travel from the start of the path to LOOKAHEAD_M beyond its end: stop and give-way signs, traffic lights, pedestrian
+crossings, speed bumps, bus stops, level crossings, mini roundabouts, roundabouts, intersections, T-junctions, forks and
+side roads, each with its side and its distance from the start (the caption rounds it to 5 m). It is built from the
+same scene as the map image (`MapRenderer.render(...)["scene"]`), so text and image agree.
 
-What counts as visible (the constants below): the road the path is matched to; controls at or just past the path that face
-the direction of travel (stop, give way, traffic lights, crossings, bumps, level crossings, mini roundabouts, bus stops);
-nothing behind the start, nothing far to the side, nothing beyond the path end plus LOOKAHEAD_M. Values that OSM does not
-carry are left out, never guessed; speed limits and lane counts that were taken from a touching road, not tagged, carry
-source "inferred" (memory/osm-bev-tag-reliability.md).
+Two products per segment: `describe_route` -> a JSON-serialisable record (stored in the text.jsonl of the session zip)
+and `caption` -> sentences generated from that record only, so captions can be remade from the stored record.
+
+What counts as visible: the road the path is matched to; controls at or just past the path that face the direction of
+travel; nothing behind the start, nothing far to the side, nothing beyond the end of the path plus LOOKAHEAD_M. Values
+that OSM does not carry are left out, never guessed. Lanes and speed limit that are taken from an adjoining road of the
+same class carry the source "neighbour" / "inferred" and are written as "probably" / "likely"; a control whose
+direction is not mapped is written as "possibly".
 """
 import math
 
@@ -17,25 +23,29 @@ import numpy as np
 import shapely
 from shapely.strtree import STRtree
 
-from natix_reality.map_images.renderer import NON_VEHICLE, country_of
+from natix_reality.map_images.regions import country_of
+from natix_reality.map_images.style import NON_VEHICLE
 
-VERSION = 2               # 2: speeds in the unit of the country's signs (`speed_unit`)
+VERSION = 2               # format version of the record (2: speeds in the unit of the country's signs, `speed_unit`)
 KMH_PER_MPH = 1.609344
-MPH_COUNTRIES = {"United Kingdom", "United States", "Puerto Rico"}   # signs read mph (OSM values are converted to km/h by osm_bev)
+MPH_COUNTRIES = {"United Kingdom", "United States", "Puerto Rico"}   # signs read mph (the map data holds km/h)
 ROAD_MATCH_M = 8.0        # a path point is matched to roads within this distance
 HYSTERESIS_M = 2.0        # keep the previous road unless another one scores better by more than this
 LOOKAHEAD_M = 40.0        # events up to this far beyond the end of the path are reported (about one sight distance)
-NO_LIMIT_KMH = 140.0      # osm_bev.parse_speed_kmh turns maxspeed=none (no limit, e.g. German Autobahn) into this value
-SIDE_MIN_LATERAL_M = 3.0         # a control closer to the path than this sits on the road: no left / right is reported
-ACROSS_ROAD = {"crossing", "level_crossing", "calming", "mini_roundabout", "intersection", "t_junction", "fork", "roundabout"}
-TREND_MPS = 1.0                  # speed change over the sample (and 10 % of the mean speed) that counts as accelerating / braking
+NO_LIMIT_KMH = 140.0      # the map data stores maxspeed=none (no limit, e.g. German Autobahn) as this value
+SIDE_MIN_LATERAL_M = 3.0  # a control closer to the path than this sits on the road: no left / right is reported
+ACROSS_ROAD = {"crossing", "level_crossing", "calming", "mini_roundabout", "intersection", "t_junction", "fork",
+               "roundabout"}                                  # events that span the road: no side
+TREND_MPS = 1.0           # speed change over the segment (and 10 % of the mean speed) that counts as a trend
 STOPPED_MPS = 1.0
 MIN_MOVE_M = 2.0          # shorter paths = standing still
 # largest lateral distance (m) from the path at which an event is reported
 LATERAL_M = dict(stop=12.0, give_way=12.0, signals=10.0, crossing=3.0, calming=3.5, level_crossing=3.5,
-                 mini_roundabout=3.5, bus_stop=12.0, intersection=6.0, side_road=6.0, t_junction=6.0, fork=6.0, roundabout=6.0)
+                 mini_roundabout=3.5, bus_stop=12.0, intersection=6.0, side_road=6.0, t_junction=6.0, fork=6.0,
+                 roundabout=6.0)
 UNKNOWN_FACING_LATERAL_M = 3.0   # stop / give way without a mapped direction: only if the node lies on the driven road
-DEDUPE_M = dict(default=8.0, roundabout=40.0, intersection=15.0, t_junction=15.0, fork=15.0)   # events of one type closer than this along the path are one event
+# events of one type closer than this along the path are one event
+DEDUPE_M = dict(default=8.0, roundabout=40.0, intersection=15.0, t_junction=15.0, fork=15.0)
 JUNCTION_CLUSTER_M = 3.0         # crossing points of road pairs closer than this belong to one junction
 JUNCTION_TOUCH_M = 1.5           # a road counts as meeting a junction if it passes / ends within this of its centre
 MIN_ARMS = 3                     # arms (road ends at the junction, a through road = 2) needed for a junction
@@ -43,39 +53,8 @@ ARM_LOOK_M = 8.0                 # an arm's direction is taken this far from the
 AHEAD_DEG = 30.0                 # arms within this of the travel direction are "ahead" (or "behind" when opposite)
 
 
-class PlaceIndex:
-    """Nearest city / town / village (extract_places.py output) for the "Location" line. A place node is the centre of the
-    settlement, so each kind has a radius up to which a point counts as inside it; the place with the smallest
-    distance / radius wins, and nothing is reported beyond MAX_RATIO radii."""
-    RADIUS_KM = dict(city=12.0, town=4.0, village=1.5)
-    MAX_RATIO = 3.0
-
-    def __init__(self, path):
-        import pyarrow.parquet as pq
-        t = pq.read_table(path).to_pydict()
-        self.name, self.kind = t["name"], t["kind"]
-        self.xyz = self._unit_xyz(np.array(t["lat"]), np.array(t["lon"]))     # km on the sphere; a query scans all (~1 ms)
-        self.radius = np.array([self.RADIUS_KM[k] for k in self.kind])
-
-    @staticmethod
-    def _unit_xyz(lat, lon):
-        la, lo = np.radians(lat), np.radians(lon)
-        return 6371.0 * np.column_stack([np.cos(la) * np.cos(lo), np.cos(la) * np.sin(lo), np.sin(la)])
-
-    def nearest(self, lat, lon):
-        """-> dict(name, kind, distance_km, within) or None."""
-        if not len(self.name):
-            return None
-        d = np.linalg.norm(self.xyz - self._unit_xyz(np.array([lat]), np.array([lon]))[0], axis=1)
-        i = int(np.argmin(d / self.radius))
-        ratio, dist = float(d[i] / self.radius[i]), float(d[i])
-        if ratio > self.MAX_RATIO:
-            return None
-        return dict(name=self.name[i], kind=self.kind[i], distance_km=round(dist, 1), within=ratio <= 1.0)
-
-
 def _location(region, lat, lon, places):
-    """Country (and US state) from the map region the position falls in, the nearest settlement from `places`."""
+    """Country (and US state) of the map region the position falls in, and the nearest settlement from `places`."""
     state = region.split("_", 1)[1] if region and "_" in region else None
     place = places.nearest(lat, lon) if places is not None else None
     return dict(country=country_of(region), state=state, place=place["name"] if place else None,
@@ -83,16 +62,12 @@ def _location(region, lat, lon, places):
                 within_place=place["within"] if place else None)
 
 
-def load_roundabout_ids(path):
-    """Way ids tagged junction=roundabout (extract_places.py output) -> set of ints."""
-    import pyarrow.parquet as pq
-    return set(pq.read_table(path)["osm_id"].to_pylist())
-
-
 def _arm_vectors(g, centre):
-    """Unit vectors from the junction centre along each arm of way geometry `g` that meets it: a road end there is one arm,
-    a road passing through is two."""
-    near = lambda c: np.hypot(c[0] - centre.x, c[1] - centre.y) <= JUNCTION_TOUCH_M
+    """Unit vectors from the junction centre along each arm of way geometry `g` that meets it: a road end there is one
+    arm, a road passing through is two."""
+    def near(c):
+        return np.hypot(c[0] - centre.x, c[1] - centre.y) <= JUNCTION_TOUCH_M
+
     out = []
     for part in shapely.get_parts(g):
         for c, ahead in ((part.coords[0], True), (part.coords[-1], False)):
@@ -108,8 +83,8 @@ def _arm_vectors(g, centre):
 
 
 def _approach_direction(vectors, ext, s, centre):
-    """Direction of travel INTO a junction: opposite to the arm the path came along (the path itself may already be turning at
-    the centre). Falls back to the path tangent when the path starts at the junction or no arm lies on it."""
+    """Direction of travel into a junction: opposite to the arm the path came along (the path itself may already be
+    turning at the centre). Falls back to the path tangent when the path starts at the junction or no arm lies on it."""
     tangent = _tangent(ext, s)
     if s < 3.0 * JUNCTION_CLUSTER_M:
         return tangent
@@ -121,8 +96,9 @@ def _approach_direction(vectors, ext, s, centre):
 
 def _classify_junction(vectors, fwd):
     """Junction type seen from the direction of travel `fwd`, from the arms' directions:
-    side_road (the road goes on, one road joins on a side), intersection (the road goes on, roads leave on both sides or twice
-    on one), t_junction (the road ends, roads go left and right), fork (the road splits ahead); None for a merge or a bend.
+    side_road (the road goes on, one road joins on a side), intersection (the road goes on, roads leave on both sides or
+    twice on one), t_junction (the road ends, roads go left and right), fork (the road splits ahead); None for a merge
+    or a bend.
     -> (kind, side or None)."""
     ahead = behind = left = right = 0
     for v in vectors:
@@ -148,12 +124,12 @@ def _classify_junction(vectors, fwd):
 
 
 def _junctions(roads, roundabout_ids):
-    """Topology of the scene's vehicle roads (service roads left out: driveways and parking aisles are no intersections).
-    -> (junctions [(centre Point, arm vectors)], roundabouts [(way id, ring geometry, connected ways or None)]).
-    A road pair meets where their lines share a point on the same layer (OSM connects roads by shared nodes; a bridge sits on
-    another layer). Arms at a junction: each road end there counts 1, a road passing through counts 2. Two roads
-    ending at one point (a continuation) have 2 arms and are no intersection. Ways tagged junction=roundabout are reported
-    as roundabouts, never as junctions."""
+    """Topology of the scene's vehicle roads (service roads left out: driveways and parking aisles are no
+    intersections). -> (junctions [(centre Point, arm vectors)], roundabouts [(way id, ring geometry, connected ways or
+    None)]). A road pair meets where their lines share a point on the same layer (OSM connects roads by shared nodes; a
+    bridge sits on another layer). Arms at a junction: each road end there counts 1, a road passing through counts 2.
+    Two roads ending at one point (a continuation) have 2 arms and are no intersection. Ways tagged junction=roundabout
+    are reported as roundabouts, never as junctions."""
     by = {}
     for r in roads:
         if r["cls"] not in NON_VEHICLE and r["cls"] != "service":
@@ -207,11 +183,13 @@ def _junctions(roads, roundabout_ids):
 
 
 def _unit(v):
+    """`v` normalised; straight up for a (near) zero vector."""
     n = float(np.hypot(*v))
     return v / n if n > 1e-9 else np.array([0.0, 1.0])
 
 
 def _tangent(line, s, half=1.0):
+    """Unit direction of `line` at arc length `s`."""
     a = np.array(line.interpolate(max(s - half, 0.0)).coords[0])
     b = np.array(line.interpolate(min(s + half, line.length)).coords[0])
     return _unit(b - a)
@@ -259,12 +237,14 @@ def _match_roads(roads, xy, dirs):
 
 
 def _road_record(r, t0, t1, mph=False):
+    """Record of the road `r` from time t0 to t1: class, one-way, tunnel, lanes and speed limit with their sources."""
     lanes = int(r["nl"]) or None
     speed = float(r["speed"]) if r["speed"] > 0 else None
     no_limit = speed == NO_LIMIT_KMH
     return dict(t_start_s=t0, t_end_s=t1, osm_id=int(r["osm_id"]), road_class=r["cls"], one_way=bool(r["oneway"]),
                 tunnel=bool(r["tunnel"]), lanes=lanes, lanes_source=r["lsrc"] if lanes else None,
-                speed_limit=None if no_limit or not speed else int(round(speed / KMH_PER_MPH if mph else speed)), no_explicit_speed_limit=no_limit,
+                speed_limit=None if no_limit or not speed else int(round(speed / KMH_PER_MPH if mph else speed)),
+                no_explicit_speed_limit=no_limit,
                 speed_limit_source=r["src"] if speed else None)
 
 
@@ -283,7 +263,7 @@ def _road_segments(matched, times, dists, mph=False):
 
 
 def _motion(cum, times, mph=False):
-    """Speed over the sample from the path: mean, over the first and the last second, and its trend. Speeds in mph or km/h."""
+    """Speed over the segment from the path: mean, over the first and the last second, and its trend, in mph or km/h."""
     t = times - times[0]
     T = float(t[-1])
     if T < 2.0:
@@ -308,6 +288,8 @@ def _motion(cum, times, mph=False):
 
 
 def _maneuver(xy, times, length):
+    """Maneuver from the turn between the first and the last second of the path: straight (< 15 degrees), slight (< 45),
+    turn (< 135) or u_turn; stationary below MIN_MOVE_M."""
     if length < MIN_MOVE_M:
         return dict(kind="stationary", turn_deg=None)
     dirs = _directions(xy)
@@ -331,8 +313,10 @@ def _tangents_at(tree, parts, pt, near_m=1.5, max_d=10.0):
 
 
 def describe_route(scene, lonlat, times, places=None, roundabout_ids=None):
-    """scene: the `scene` of MapRenderer.render (roads after inference, nodes, crossing ways, local frame).
-    lonlat: (N, 2) path in lon/lat, times: (N,) seconds since the sample start, places: optional PlaceIndex,
+    """Describe the road along the ego trajectory of one segment and what lies ahead of it.
+
+    scene: the `scene` of MapRenderer.render (roads after inference, nodes, crossing ways, local frame).
+    lonlat: (N, 2) path in lon/lat, times: (N,) seconds since the segment start, places: optional PlaceIndex,
     roundabout_ids: set of way ids tagged junction=roundabout (without it roundabouts are not recognised).
     -> JSON-serialisable dict."""
     to_local = scene["to_local"]
@@ -371,8 +355,10 @@ def describe_route(scene, lonlat, times, places=None, roundabout_ids=None):
                 return
             beyond = s > length
             events.append(dict(
-                type=kind, subtype=sub or None, t_s=None if beyond else round(float(np.interp(s, cum, times - times[0])), 2),
-                dist_from_start_m=round(s, 1), beyond_path=beyond, ahead_of_end_m=round(s - length, 1) if beyond else None,
+                type=kind, subtype=sub or None,
+                t_s=None if beyond else round(float(np.interp(s, cum, times - times[0])), 2),
+                dist_from_start_m=round(s, 1), beyond_path=beyond,
+                ahead_of_end_m=round(s - length, 1) if beyond else None,
                 side=side or (None if kind in ACROSS_ROAD or lat < SIDE_MIN_LATERAL_M
                               else "left" if tan[0] * v[1] - tan[1] * v[0] > 0 else "right"), lateral_m=round(lat, 1),
                 direction_known=direction_known, osm_id=node_id, **extra))
@@ -381,7 +367,6 @@ def describe_route(scene, lonlat, times, places=None, roundabout_ids=None):
             kind, pt = n["cls"], n["g"]
             if kind not in LATERAL_M or abs(pt.x) > half or abs(pt.y) > half:
                 continue
-            c = np.array([pt.x, pt.y])
             if kind in ("stop", "give_way", "signals"):
                 tans = _tangents_at(tree, veh, pt)
                 fwd = _tangent(ext, float(ext.project(pt)))
@@ -391,7 +376,8 @@ def describe_route(scene, lonlat, times, places=None, roundabout_ids=None):
                         add(kind, "", pt, True, int(n["osm_id"]))        # (else it faces another approach)
                 elif kind == "signals":
                     add(kind, "", pt, False, int(n["osm_id"]))
-                elif ext.distance(pt) <= UNKNOWN_FACING_LATERAL_M and any(float(np.dot(t, fwd)) ** 2 > 0.5 for t in tans):
+                elif ext.distance(pt) <= UNKNOWN_FACING_LATERAL_M \
+                        and any(float(np.dot(t, fwd)) ** 2 > 0.5 for t in tans):
                     add(kind, "", pt, False, int(n["osm_id"]))
             else:
                 add(kind, n["sub"], pt, None, int(n["osm_id"]))
@@ -408,14 +394,16 @@ def describe_route(scene, lonlat, times, places=None, roundabout_ids=None):
                 add(kind, "", centre, None, None, side=side, arms=len(vectors))
         for way_id, ring, exits in rounds:
             hit = shapely.get_coordinates(ring.intersection(ext.buffer(LATERAL_M["roundabout"])))
-            if len(hit):                                                  # where the path first comes within reach of the ring
+            if len(hit):                                          # where the path first comes within reach of the ring
                 first = min(hit, key=lambda c: ext.project(shapely.Point(*c)))
                 add("roundabout", "", shapely.Point(*first), None, way_id, connected_ways=exits)
         events.sort(key=lambda e: e["dist_from_start_m"])
         kept = []
         for e in events:                                                  # one crossing drawn as node + way = one event
-            if not any(k["type"] == e["type"] and abs(k["dist_from_start_m"] - e["dist_from_start_m"])
-                       < DEDUPE_M.get(e["type"], DEDUPE_M["default"]) and (e["type"] != "side_road" or k["side"] == e["side"])
+            if not any(k["type"] == e["type"]
+                       and abs(k["dist_from_start_m"] - e["dist_from_start_m"])
+                       < DEDUPE_M.get(e["type"], DEDUPE_M["default"])
+                       and (e["type"] != "side_road" or k["side"] == e["side"])
                        for k in kept):
                 kept.append(e)
         events = kept
@@ -431,7 +419,8 @@ def describe_route(scene, lonlat, times, places=None, roundabout_ids=None):
 # Caption: a pure function of the stored JSON
 # --------------------------------------------------------------------------------------
 ROAD_NAMES = {
-    "motorway": "motorway", "motorway_link": "motorway slip road", "trunk": "trunk road", "trunk_link": "trunk slip road",
+    "motorway": "motorway", "motorway_link": "motorway slip road", "trunk": "trunk road",
+    "trunk_link": "trunk slip road",
     "primary": "primary road", "primary_link": "primary slip road", "secondary": "secondary road",
     "secondary_link": "secondary slip road", "tertiary": "tertiary road", "tertiary_link": "tertiary slip road",
     "unclassified": "minor road", "residential": "residential street", "living_street": "living street",
@@ -451,7 +440,8 @@ def _road_phrase(s, unit):
         parts.append(f"{'probably ' if s['lanes_source'] == 'neighbour' else ''}{s['lanes']} "
                      f"lane{'s' if s['lanes'] > 1 else ''}")
     if s["no_explicit_speed_limit"]:
-        parts.append("no explicit speed limit" + (" (also on the adjoining road)" if s["speed_limit_source"] == "inferred" else ""))
+        adjoining = " (also on the adjoining road)" if s["speed_limit_source"] == "inferred" else ""
+        parts.append("no explicit speed limit" + adjoining)
     elif s["speed_limit"]:
         parts.append(f"{'likely ' if s['speed_limit_source'] == 'inferred' else ''}"
                      f"{s['speed_limit']} {unit} limit")
@@ -483,7 +473,8 @@ def _event_phrase(e):
     elif e["type"] == "fork":
         name = "a fork in the road"
     elif e["type"] == "roundabout":
-        name = "a roundabout"        # connected_ways stays in the JSON only: entry and exit lanes are separate ways, so it is no exit count
+        name = "a roundabout"        # connected_ways stays in the record only: it is no exit count (entry and exit
+        #                              lanes are separate ways)
     elif e["type"] == "crossing":
         name = CROSSING_NAMES.get(e["subtype"], "a pedestrian crossing")
     else:
@@ -522,8 +513,8 @@ CAPTION_KEYS = ("caption", "caption_no_motion")
 
 
 def caption(d, ego_motion=True):
-    """One short paragraph from a describe_route dict. ego_motion=False leaves out everything about how the ego car moves:
-    its speed, accelerating / braking, and whether it stands still."""
+    """One short paragraph from a describe_route record. ego_motion=False leaves out everything about how the ego car
+    moves: its speed, accelerating / braking, and whether it stands still."""
     m, out = d["maneuver"], []
     unit = d["speed_unit"]
     loc = _location_phrase(d.get("location"))
@@ -535,7 +526,8 @@ def caption(d, ego_motion=True):
         out.append("No mapped road near the path.")
     else:
         first = d["roads"][0]
-        out.append(("The ego vehicle is on a " if d["moving"] or not ego_motion else "The ego vehicle is standing on a ") + _road_phrase(first, unit) + ".")
+        lead = "The ego vehicle is on a " if d["moving"] or not ego_motion else "The ego vehicle is standing on a "
+        out.append(lead + _road_phrase(first, unit) + ".")
         shown = _road_phrase(first, unit)
         for s in d["roads"][1:]:
             phrase = _road_phrase(s, unit)
@@ -543,8 +535,8 @@ def caption(d, ego_motion=True):
                 continue                                  # another way with the same description: nothing new to say
             if s["t_end_s"] - s["t_start_s"] >= 0.5 or s is d["roads"][-1]:
                 shown = phrase
-                out.append(f"{_where(s['dist_start_m'], 'After about')[0].upper()}{_where(s['dist_start_m'], 'After about')[1:]} "
-                           f"it is on a {_road_phrase(s, unit)}.")
+                where = _where(s["dist_start_m"], "After about")
+                out.append(f"{where[0].upper()}{where[1:]} it is on a {_road_phrase(s, unit)}.")
     motion = _motion_phrase(d) if d["moving"] and ego_motion else None
     if motion:
         out.append(motion)
@@ -558,6 +550,6 @@ def caption(d, ego_motion=True):
         out.append(f"It makes a U-turn to the {m['direction']}.")
     for e in d["events"]:
         phrase = _event_phrase(e)
-        side = f" ({e['side']})" if e["side"] and e["type"] not in NO_SIDE else ""   # only controls clearly beside the path
+        side = f" ({e['side']})" if e["side"] and e["type"] not in NO_SIDE else ""   # set only beside the path
         out.append(f"{phrase[0].upper()}{phrase[1:]}{side}.")
     return " ".join(out)

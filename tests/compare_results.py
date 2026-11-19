@@ -1,16 +1,18 @@
-"""Regression check for refactors that touch the SLAM / GPS-fusion path (needs a GPU run, so it is not a pytest).
+"""Regression check for changes to the ego-trajectory code (needs a GPU run, so it is not a pytest).
 
-Process the same clip(s) before and after a change into two output folders, then:
+Process the same recordings before and after a change into two trajectory roots, then:
 
-    python tests/compare_results.py <old_out_dir> <new_out_dir> [--atol 1e-4]
+    python tests/compare_results.py <old_traj_root> <new_traj_root> [--atol 1e-4]
 
-Every result.npz found under <old_out_dir> is compared with the file at the same relative path under
-<new_out_dir>: same keyframes, and slam_poses / fused_poses / metric_poses equal within --atol, same
-gps_fusion status. Exits non-zero on any difference.
+Every working result.npz inside the session zips under <old_traj_root> is compared with the one at the same place under
+<new_traj_root>: same arrays, same keyframes, the pose arrays (slam_poses, fused_poses, metric_poses) equal within
+--atol, same GPS-fusion status. Exits non-zero on any difference.
 """
 import argparse
+import io
 import json
 import sys
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -18,14 +20,13 @@ import numpy as np
 POSE_KEYS = ("slam_poses", "fused_poses", "metric_poses")
 
 
-def compare(a_path, b_path, atol):
-    a, b = np.load(a_path), np.load(b_path)
+def compare(a, b, atol):
+    """Differences (list of strings) between two loaded result.npz files."""
     problems = []
     if set(a.files) != set(b.files):
-        problems.append(f"fields differ: {sorted(set(a.files) ^ set(b.files))}")
+        problems.append(f"arrays differ: {sorted(set(a.files) ^ set(b.files))}")
     if "frame_ids" in a.files and "frame_ids" in b.files and not np.array_equal(a["frame_ids"], b["frame_ids"]):
-        problems.append("frame_ids differ")
-        return problems
+        return problems + ["frame_ids differ"]
     for k in POSE_KEYS:
         if k in a.files and k in b.files:
             d = np.abs(a[k] - b[k]).max() if a[k].shape == b[k].shape else np.inf
@@ -38,22 +39,32 @@ def compare(a_path, b_path, atol):
     return problems
 
 
+def results_in(root):
+    """{<session>.zip/<inner path>: bytes} of all result.npz members of the session zips under `root`."""
+    out = {}
+    for zip_path in sorted(Path(root).rglob("*.zip")):
+        with zipfile.ZipFile(zip_path) as zf:
+            for name in zf.namelist():
+                if name.endswith("/result.npz"):
+                    out[f"{zip_path.relative_to(root)}/{name}"] = zf.read(name)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("old_dir", type=Path)
-    ap.add_argument("new_dir", type=Path)
+    ap.add_argument("old_root", type=Path)
+    ap.add_argument("new_root", type=Path)
     ap.add_argument("--atol", type=float, default=1e-4)
     args = ap.parse_args()
-    old = sorted(args.old_dir.rglob("result.npz"))
+    old, new = results_in(args.old_root), results_in(args.new_root)
     if not old:
-        sys.exit(f"no result.npz under {args.old_dir}")
+        sys.exit(f"no result.npz under {args.old_root}")
     bad = 0
-    for p in old:
-        rel = p.relative_to(args.old_dir)
-        q = args.new_dir / rel
-        problems = ["missing in new_dir"] if not q.exists() else compare(p, q, args.atol)
+    for name, data in old.items():
+        problems = (["missing in new root"] if name not in new else
+                    compare(np.load(io.BytesIO(data)), np.load(io.BytesIO(new[name])), args.atol))
         bad += bool(problems)
-        print(("DIFF " if problems else "ok   ") + str(rel) + ("  " + "; ".join(problems) if problems else ""))
+        print(("DIFF " if problems else "ok   ") + name + ("  " + "; ".join(problems) if problems else ""))
     print(f"{len(old) - bad}/{len(old)} identical")
     sys.exit(1 if bad else 0)
 

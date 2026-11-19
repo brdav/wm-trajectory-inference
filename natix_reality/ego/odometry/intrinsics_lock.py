@@ -1,35 +1,14 @@
-"""Camera intrinsics handling across frames.
+"""Fixed camera intrinsics.
 
-A video comes from one physical camera, so every frame truly shares the same
-K, but each backend model estimates K independently per submap chunk and per
-loop-closure pair -- with no consistency constraint between estimates. That
-lets ordinary model noise masquerade as frame-to-frame K drift, which then
-leaks into point-cloud unprojection, inter-submap scale estimation, and GPS
-fusion (see memory/backend-choice.md).
+A recording comes from one physical camera, but the backend model estimates K independently for every submap
+and loop-closure pair, so ordinary model noise shows up as frame-to-frame drift of K. When the calibration is
+known, IntrinsicsLock replaces the estimates by it. Without a calibration the lock is inactive and every frame
+keeps its estimated K. (Unknown but constant K is handled by da3_ray_pose_patch's joint refit.)
 
-IntrinsicsLock gives Solver two modes:
-  - fixed_intrinsics=<K>: the calibration is already known -- use it for every
-    frame, ignore the backend's own estimate entirely.
-  - neither set: unchanged current behavior, each frame keeps its own
-    independently estimated K.
-
-(K unknown but constant across the video -- e.g. --shared_intrinsics -- is
-handled entirely outside this class, via da3_ray_pose_patch's two-phase joint
-K+R refit: see natix_reality/ego/odometry/pipeline.py's --shared_intrinsics validation and
-da3_ray_pose_patch.joint_refit. That path pools every submap's free K
-estimate into a single whole-video median, which is far better-conditioned
-than an online running median updated one submap at a time -- so there is no
-running-consensus mode here.)
-
-Resolution note: backends resize images internally before inference (e.g. DA3
-resizes a 2896x1876 frame to 504x322), and `predictions["intrinsic"]`/depth are
-self-consistent with THAT resized resolution, not the original file's. A
-user-supplied fixed_intrinsics is calibrated against the original resolution
-(e.g. from a calibration file), so it must be rescaled to match whatever
-resolution the backend actually produced for THIS call before being used --
-otherwise cx/cy end up centered far outside the actual pixel grid. This is why
-fixed_intrinsics_size (the resolution the given K was calibrated for) is
-required, and why `apply()` takes `actual_hw`.
+Backends resize images internally (DA3 turns 2896x1876 into 504x322) and their K and depth refer to that
+resolution. The calibration refers to the original one, so it is rescaled to the working resolution of each
+call; hence `fixed_intrinsics_size` (the resolution K was calibrated for) is required, and `apply()` takes
+`actual_hw`.
 """
 import numpy as np
 
@@ -60,19 +39,10 @@ class IntrinsicsLock:
         return K
 
     def apply(self, intrinsics, actual_hw=None):
-        """intrinsics: (S, 3, 3) per-frame estimated K from the backend.
-
-        actual_hw: (H, W) of the depth/images this batch of intrinsics actually
-        corresponds to (e.g. predictions["depth"].shape[1:3]) -- required, to
-        rescale the reference K to the backend's actual working resolution for
-        this call.
-
-        Returns a (S, 3, 3) array: the fixed K, rescaled to actual_hw and
-        broadcast to all S frames (or, if not active, `intrinsics` unchanged).
-        """
+        """Replace the (S, 3, 3) estimated intrinsics by the fixed K rescaled to `actual_hw`, the (H, W) of the
+        depth maps the estimates belong to. Returns `intrinsics` unchanged if the lock is inactive."""
         if self._fixed_K is None:
             return intrinsics
-
         if actual_hw is None:
             raise ValueError("fixed_intrinsics mode requires actual_hw to rescale to the backend's working resolution")
         actual_h, actual_w = actual_hw
@@ -80,18 +50,17 @@ class IntrinsicsLock:
         return np.tile(K[None, :, :], (intrinsics.shape[0], 1, 1)).astype(intrinsics.dtype)
 
     def get_backend_lock(self):
-        """Returns (K_pixel, ref_wh, "fixed") for backends that can lock K internally (currently
-        only DA3Backend's --use_ray_pose path, see natix_reality/ego/odometry/da3_ray_pose_patch.py), or None if
-        fixed_intrinsics isn't set."""
+        """(K in pixels, calibration resolution (width, height)) for backends that lock K internally (DA3 with
+        ray pose, see da3_ray_pose_patch), or None if no K is fixed."""
         if self._fixed_K is not None:
-            return self._fixed_K, self._fixed_ref_wh, "fixed"
+            return self._fixed_K, self._fixed_ref_wh
         return None
 
 
 def parse_fixed_intrinsics(s):
-    """Parse a "fx,fy,cx,cy,width,height" CLI string into ((3,3) zero-skew K, (width, height))
-    -- width,height is the resolution the given K was calibrated for, required so IntrinsicsLock
-    can rescale it to whatever resolution the backend actually processes a given call at."""
+    """Parse a "fx,fy,cx,cy,width,height" string into ((3, 3) zero-skew K, (width, height)); (None, None) for None.
+
+    width, height is the resolution K was calibrated for."""
     if s is None:
         return None, None
     parts = [float(x) for x in s.split(",")]

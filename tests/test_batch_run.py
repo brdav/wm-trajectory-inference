@@ -1,4 +1,4 @@
-"""BatchRun's clip feeder (natix_reality/ego/batch.py): a failing clip selection must end the feed, not hang the run."""
+"""BatchRun's recording feeder (natix_reality/ego/batch.py): a failing selection must end the feed, not hang the run."""
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -6,11 +6,11 @@ from types import SimpleNamespace
 import pytest
 
 pytest.importorskip("cv2")
-from natix_reality.ego import batch as batch_infer
+from natix_reality.ego import batch as batch
 
 
-def make_run(clips):
-    run = batch_infer.BatchRun(SimpleNamespace(fps=10, ffmpeg_threads=0), clips, {}, Path("."))
+def make_run(recordings):
+    run = batch.BatchRun(SimpleNamespace(fps=10, ffmpeg_threads=0), recordings, {}, Path("."))
     run.extract_slot = threading.Semaphore(100)
     return run
 
@@ -20,7 +20,7 @@ class InlinePool:
     def submit(self, fn, *a):
         from concurrent.futures import Future
         f = Future()
-        f.set_result(("clip", None))
+        f.set_result(("recording", None))
         return f
 
 
@@ -31,21 +31,21 @@ def drain(q):
     return items
 
 
-def test_feeder_failure_still_sends_sentinel(monkeypatch):
-    def clips():
-        raise FileNotFoundError("sample manifest missing")
-        yield  # noqa: unreachable, makes this a generator like clips_to_process
+def test_feeder_failure_still_sends_sentinel():
+    def recordings():
+        raise FileNotFoundError("segment manifest missing")
+        yield  # unreachable; makes this a generator like recordings_to_process
 
-    run = make_run(clips())
+    run = make_run(recordings())
     run._feed(InlinePool())
     assert drain(run.extract_done_q) == [None]
-    assert "sample manifest missing" in run.feeder_error
+    assert "segment manifest missing" in run.feeder_error
 
 
-def test_feeder_submits_every_clip_then_sentinel(monkeypatch):
-    monkeypatch.setattr(batch_infer, "extract_one", lambda c, fps, threads: (c, None))
-    clips = [{"camera_meta": {"fx": 1}}, {"camera_meta": None}, {"camera_meta": {"fx": 1}}]
-    run = make_run(iter(clips))
+def test_feeder_submits_every_recording_then_sentinel(monkeypatch):
+    monkeypatch.setattr(batch, "extract_one", lambda r, fps, threads: (r, None))
+    recordings = [{"camera_meta": {"fx": 1}}, {"camera_meta": None}, {"camera_meta": {"fx": 1}}]
+    run = make_run(iter(recordings))
     run._feed(InlinePool())
     items = drain(run.extract_done_q)
     assert items[-1] is None and len(items) == 4

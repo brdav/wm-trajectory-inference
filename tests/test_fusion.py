@@ -24,12 +24,12 @@ def test_value_error_statuses(message, status):
     assert (message in info["error"]) if status != "failed" else ("something else" in info["error"])
 
 
-def test_non_value_error_is_failed_with_traceback_tail():
+def test_non_value_error_is_failed_with_traceback():
     try:
-        raise RuntimeError("boom " * 1000)
+        raise RuntimeError("boom")
     except RuntimeError as e:
-        info = fusion.classify_error(e, traceback_chars=100)
-    assert info["status"] == "failed" and len(info["error"]) == 100
+        info = fusion.classify_error(e)
+    assert info["status"] == "failed" and "Traceback" in info["error"] and "RuntimeError: boom" in info["error"]
 
 
 def test_first_matching_status_wins():

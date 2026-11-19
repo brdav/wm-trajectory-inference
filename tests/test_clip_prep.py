@@ -1,11 +1,11 @@
-"""Camera metadata lookup of a clip (natix_reality/ego/frames.py). CPU only."""
+"""Camera metadata lookup of a recording (natix_reality/ego/frames.py). CPU only."""
 import json
 import struct
 
 import pytest
 
 pytest.importorskip("cv2")
-from natix_reality.ego import frames as clip_prep
+from natix_reality.ego import frames
 
 
 def box(btype, payload):
@@ -19,7 +19,7 @@ def fake_mp4(width, height):
     return box(b"ftyp", b"isom") + box(b"moov", box(b"trak", box(b"mdia", box(b"minf", box(b"stbl", stsd)))))
 
 
-def make_clip(tmp_path, cam, width=2896, height=1876):
+def make_recording(tmp_path, cam, width=2896, height=1876):
     """<session>/<hms>/FRONT_FOLDER/video.mp4 with FIXED_METADATA.json in the session dir (two levels above)."""
     session = tmp_path / "session"
     video = session / "10-00-00" / "FRONT_FOLDER" / "v.mp4"
@@ -34,28 +34,28 @@ CAM = dict(fx=1500.0, fy=1500.0, cx=1448.0, cy=938.0, k1=0.1)
 
 
 def test_reads_dimensions_from_box_tree(tmp_path):
-    video = make_clip(tmp_path, CAM)
-    assert clip_prep.read_mp4_dims(video) == (2896, 1876)
+    video = make_recording(tmp_path, CAM)
+    assert frames.read_mp4_dims(video) == (2896, 1876)
 
 
 def test_camera_meta_filled_with_zero_distortion_defaults(tmp_path):
-    meta = clip_prep.resolve_camera_meta(make_clip(tmp_path, CAM))
+    meta = frames.resolve_camera_meta(make_recording(tmp_path, CAM))
     assert meta["fx"] == 1500.0 and meta["k1"] == 0.1 and meta["k3"] == 0.0 and meta["p2"] == 0.0
 
 
 def test_off_centre_principal_point_is_rejected(tmp_path):
-    # the declared resolution in FIXED_METADATA.json can be wrong; a principal point far from the real centre is not trusted
-    assert clip_prep.resolve_camera_meta(make_clip(tmp_path, dict(CAM, cx=400.0))) is None
+    # a principal point far from the center of the real frame is not trusted
+    assert frames.resolve_camera_meta(make_recording(tmp_path, dict(CAM, cx=400.0))) is None
 
 
 def test_missing_metadata_or_unreadable_video(tmp_path):
-    video = make_clip(tmp_path, CAM)
+    video = make_recording(tmp_path, CAM)
     (tmp_path / "session" / "FIXED_METADATA.json").unlink()
-    assert clip_prep.resolve_camera_meta(video) is None
-    assert clip_prep.read_mp4_dims(tmp_path / "nope.mp4") is None
+    assert frames.resolve_camera_meta(video) is None
+    assert frames.read_mp4_dims(tmp_path / "nope.mp4") is None
 
 
 def test_lower_case_metadata_file_name(tmp_path):
-    video = make_clip(tmp_path, CAM)
+    video = make_recording(tmp_path, CAM)
     (tmp_path / "session" / "FIXED_METADATA.json").rename(tmp_path / "session" / "fixed_metadata.json")
-    assert clip_prep.resolve_camera_meta(video)["fx"] == 1500.0
+    assert frames.resolve_camera_meta(video)["fx"] == 1500.0

@@ -1,17 +1,16 @@
-"""Stage helpers of natix_reality/ego/gps_osm/alignment.py: the 2D placement transform and region selection. CPU only."""
+"""Stage helpers of natix_reality/ego/gps_osm/alignment.py: the 2D placement transform and region selection."""
 import numpy as np
 import pytest
 
 pytest.importorskip("shapely")
-from natix_reality.ego.gps_osm import alignment as gps_fusion
-from natix_reality.ego.gps_osm import map_match
+from natix_reality.ego.gps_osm import alignment, map_match
 
 
 def test_apply_2d_transform_scales_then_rotates_and_translates_in_x_z():
     rot = np.tile(np.eye(3), (2, 1, 1))
     trans = np.array([[1.0, 5.0, 0.0], [2.0, 5.0, 1.0]])  # (x, y, z): y is the untouched vertical axis
     R2 = np.array([[0.0, -1.0], [1.0, 0.0]])  # 90 degrees in the (x, z) plane
-    out_rot, out_trans = gps_fusion._apply_2d_transform(R2, np.array([10.0, 20.0]), 2.0, rot, trans)
+    out_rot, out_trans = alignment._apply_2d_transform(R2, np.array([10.0, 20.0]), 2.0, rot, trans)
     # (x, z) = 2 * (1, 0) -> rotated (0, 2) -> + (10, 20)
     np.testing.assert_allclose(out_trans[0], [10.0, 10.0, 22.0])
     np.testing.assert_allclose(out_trans[:, 1], [10.0, 10.0])  # 2 * y
@@ -31,7 +30,7 @@ class FakeBuilder:
 def select(monkeypatch, tmp_path, with_roads, region, fallback):
     builder = FakeBuilder(with_roads)
     monkeypatch.setattr(map_match, "build_network", builder)
-    net, used = gps_fusion._select_region(47.0, 8.0, 500.0, None, str(tmp_path), region, fallback)
+    net, used = alignment._select_region(47.0, 8.0, 500.0, None, str(tmp_path), region, fallback)
     return net, used, builder
 
 

@@ -1,4 +1,6 @@
 """result.npz round trip (natix_reality/ego/results.py). CPU only."""
+import json
+
 import numpy as np
 
 from natix_reality.ego.results import load_result_npz, save_result_npz
@@ -21,17 +23,30 @@ def test_slam_only_round_trip(tmp_path):
     assert r["fused_rotations"] is None and r["metric_scale"] is None and r["gps_fusion_info"] is None
 
 
-def test_fusion_and_metric_fields(tmp_path):
+def test_fusion_fields(tmp_path):
     n = 4
     R = np.stack([np.eye(3)] * n)
     T = np.arange(n * 3, dtype=float).reshape(n, 3)
     info = {"status": "ok", "map_match_error_mean_m": 2.5}
-    poses = np.tile(np.eye(4), (n, 1, 1))
     save_result_npz(tmp_path / "r.npz", np.arange(1, n + 1), R, T, 10.0, "v.mp4",
-                    fused_rotations=R, fused_translations=2 * T, gps_fusion_info=info,
-                    metric_scale=1.7, metric_poses=poses, metric_scale_info={"n_frames_used": 9})
+                    fused_rotations=R, fused_translations=2 * T, gps_fusion_info=info)
     r = load_result_npz(tmp_path / "r.npz")
     np.testing.assert_allclose(r["fused_translations"], 2 * T)
     assert r["gps_fusion_info"] == info
+    assert r["metric_scale"] is None
+
+
+def test_metric_scale_fields_added_by_integration(tmp_path):
+    """The depth-based metric scale is appended to an existing result.npz by integrate_depth_scale."""
+    n = 4
+    R = np.stack([np.eye(3)] * n)
+    T = np.arange(n * 3, dtype=float).reshape(n, 3)
+    save_result_npz(tmp_path / "r.npz", np.arange(1, n + 1), R, T, 10.0, "v.mp4")
+    poses = np.tile(np.eye(4), (n, 1, 1))
+    with np.load(tmp_path / "r.npz") as data:
+        fields = dict(data)
+    np.savez(tmp_path / "r.npz", **fields, metric_scale=np.asarray(1.7), metric_poses=poses,
+             metric_scale_json=np.asarray(json.dumps({"n_frames_used": 9})))
+    r = load_result_npz(tmp_path / "r.npz")
     assert r["metric_scale"] == 1.7 and r["metric_scale_info"] == {"n_frames_used": 9}
     np.testing.assert_allclose(r["metric_poses"], poses)

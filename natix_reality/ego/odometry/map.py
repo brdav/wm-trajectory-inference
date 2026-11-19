@@ -1,41 +1,38 @@
+"""Collection of submaps: retrieval of loop-closure candidates and export of poses and points."""
 import numpy as np
-import torch
 import open3d as o3d
+import torch
+
 from natix_reality.ego.odometry.geometry import decompose_camera
 
+
 class GraphMap:
+    """The submaps of one recording, keyed by the id of their first pose-graph node."""
+
     def __init__(self):
         self.submaps = dict()
-        self.rectifying_H_mats = []
         self.non_lc_submap_ids = []
-    
+
     def get_num_submaps(self):
         return len(self.submaps)
 
     def add_submap(self, submap):
-        # Idempotent by submap id: natix_reality/ego/odometry/pipeline.py's two-phase --shared_intrinsics path registers each
-        # submap here as soon as it's created (phase 1, so retrieval-based loop-closure search
-        # has something to match against for subsequent submaps), then add_points registers the
-        # SAME submap again once its pose-graph data is actually attached (phase 3) -- without
-        # this guard the second call would append a duplicate id to non_lc_submap_ids.
+        """Register a submap. Idempotent by id: with shared intrinsics a submap is registered once for
+        loop-closure retrieval and again when its pose-graph data is attached."""
         submap_id = submap.get_id()
         already_present = submap_id in self.submaps
         self.submaps[submap_id] = submap
         if not submap.get_lc_status() and not already_present:
             self.non_lc_submap_ids.append(submap_id)
-    
+
     def get_largest_key(self, ignore_loop_closure_submaps=False):
-        """
-        Get the largest key of the first node of any submap.
-        Return: The largest key, or None if the dictionary is empty.
-        """
+        """Largest submap id, or None if the map is empty."""
         if len(self.submaps) == 0:
             return None
         if ignore_loop_closure_submaps:
-            non_lc_keys = [key for key, submap in self.submaps.items() if not submap.get_lc_status()]
-            return max(non_lc_keys)
+            return max(key for key, submap in self.submaps.items() if not submap.get_lc_status())
         return max(self.submaps.keys())
-    
+
     def get_submap(self, id):
         return self.submaps[id]
 
@@ -43,73 +40,53 @@ class GraphMap:
         return self.get_submap(self.get_largest_key(ignore_loop_closure_submaps))
 
     def retrieve_best_score_frame(self, query_vector, current_submap_id, ignore_last_submap=True):
+        """Frame whose retrieval embedding is closest to `query_vector` (L2 distance, lower is better).
+
+        Returns (score, submap id, frame index within that submap). The query's own submap, loop-closure
+        submaps and, with `ignore_last_submap`, the latest regular submap are skipped.
+        """
         overall_best_score = 1000
         overall_best_submap_id = 0
         overall_best_frame_index = 0
-        # search for best image to target image
-        sorted_keys = sorted(self.submaps.keys())
-        for index, submap_key in enumerate(sorted_keys):
+        for submap_key in sorted(self.submaps.keys()):
             if submap_key == current_submap_id:
                 continue
-
             if self.non_lc_submap_ids and ignore_last_submap and submap_key == self.non_lc_submap_ids[-1]:
                 continue
-
-            else:
-                submap = self.submaps[submap_key]
-                if submap.get_lc_status():
-                    continue
-                submap_embeddings = submap.get_all_retrieval_vectors()
-                scores = []
-                for index, embedding in enumerate(submap_embeddings):
-                    score = torch.linalg.norm(embedding-query_vector)
-                    # score = embedding @ query_vector.t()
-                    scores.append(score.item())
-
-                # for now assume we can only have at most one loop closure per submap
-                
-                best_score_id = np.argmin(scores)
-                best_score = scores[best_score_id]
-
-                if best_score < overall_best_score:
-                    overall_best_score = best_score
-                    overall_best_submap_id = submap_key
-                    overall_best_frame_index = best_score_id
+            submap = self.submaps[submap_key]
+            if submap.get_lc_status():
+                continue
+            scores = [torch.linalg.norm(embedding - query_vector).item()
+                      for embedding in submap.get_all_retrieval_vectors()]
+            best_score_id = np.argmin(scores)
+            best_score = scores[best_score_id]
+            if best_score < overall_best_score:
+                overall_best_score = best_score
+                overall_best_submap_id = submap_key
+                overall_best_frame_index = best_score_id
 
         return overall_best_score, overall_best_submap_id, overall_best_frame_index
 
     def get_frames_from_loops(self, loops):
-        frames = []
-        for detected_loop in loops:
-            frames.append(self.submaps[detected_loop.detected_submap_id].get_frame_at_index(detected_loop.detected_submap_frame))
-        return frames
-    
-    def get_submaps(self):
-        return self.submaps.values()
+        return [self.submaps[loop.detected_submap_id].get_frame_at_index(loop.detected_submap_frame)
+                for loop in loops]
 
     def ordered_submaps_by_key(self):
         for k in sorted(self.submaps):
             yield self.submaps[k]
-    
-    def get_all_homographies(self, graph):
-        homographies = []
-        for submap in self.ordered_submaps_by_key():
-            for pose_num in range(len(submap.poses)):
-                id = int(submap.get_id() + pose_num)
-                homographies.append(graph.get_homography(id))
-        return np.stack(homographies)
 
-    def get_all_cam_matricies(self, graph):
+    def get_all_camera_matrices(self, graph):
+        """(N, 4, 4) camera matrices of every frame of every regular submap, in submap order."""
         cam_mats = []
         for submap in self.ordered_submaps_by_key():
             if submap.get_lc_status():
                 continue
-            poses = submap.get_all_poses_world(graph, give_camera_mat=True)
-            cam_mats.append(poses)
+            cam_mats.append(submap.get_camera_matrices_world(graph))
         return np.vstack(cam_mats)
 
     def get_all_poses_and_frame_ids(self, graph):
-        all_poses = self.get_all_cam_matricies(graph)
+        """Frame ids, rotations (N, 3, 3) and translations (N, 3) of the optimized trajectory."""
+        all_poses = self.get_all_camera_matrices(graph)
         frame_ids, rotations, translations = [], [], []
         seen_frame_ids = set()
         count = 0
@@ -119,13 +96,10 @@ class GraphMap:
             for frame_id in submap.get_frame_ids():
                 pose = all_poses[count]
                 count += 1
+                # With an overlap, a submap starts with frames its predecessor already contains (same image,
+                # solved again). Keeping the copies would make the time-ordered sequence jump backward at
+                # every submap boundary, which breaks the chronological GPS matching downstream.
                 if frame_id in seen_frame_ids:
-                    # With --overlapping_window_size > 1, each submap's leading `overlap`
-                    # frames physically duplicate the previous submap's trailing frames
-                    # (same image, independently re-solved). Keeping every copy would make
-                    # the frame_id/time-ordered sequence jump backward at every submap
-                    # boundary, which breaks chronological consumers like GPS time-matching
-                    # and road map-matching (natix_reality/ego/gps_osm/alignment.py).
                     continue
                 seen_frame_ids.add(frame_id)
                 _, rotation_matrix, t, _ = decompose_camera(pose)
@@ -135,12 +109,12 @@ class GraphMap:
         return np.array(frame_ids), np.stack(rotations), np.stack(translations)
 
     def write_points_to_file(self, graph, file_name):
+        """Write the confident points of all submaps, in the world frame and with their colors, to a point cloud."""
         pcd_all = []
         colors_all = []
         for submap in self.ordered_submaps_by_key():
             pcd = submap.get_points_in_world_frame(graph)
-            pcd = pcd.reshape(-1, 3)
-            pcd_all.append(pcd)
+            pcd_all.append(pcd.reshape(-1, 3))
             colors_all.append(submap.get_points_colors())
         pcd_all = np.concatenate(pcd_all, axis=0)
         colors_all = np.concatenate(colors_all, axis=0)

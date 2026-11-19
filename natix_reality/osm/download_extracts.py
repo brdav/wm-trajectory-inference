@@ -1,33 +1,19 @@
 #!/usr/bin/env python3
-"""Download whole-region OSM extracts (Geofabrik) for every country/region this dataset spans,
-and build each one's spatial index.
+"""Download the whole-region OSM extracts (Geofabrik) the dataset spans and build their spatial indexes.
 
-Why: natix_reality/ego/gps_osm/map_match.py originally fetched small per-tile bounding boxes from the public
-Overpass API on demand, lazily, per clip. That API enforces fairly aggressive rate limiting on
-repeated/concurrent queries from the same client, which made GPS fusion unreliable at batch
-scale. Geofabrik's extracts are plain HTTPS file downloads from a CDN, not a rate-limited query
-API, and are downloaded once, up front, instead -- natix_reality/ego/gps_osm/map_match.py no longer queries
-Overpass at all.
-
-A raw .osm.pbf has no spatial index, though -- finding "which roads are near this GPS point"
-means linearly scanning the whole file regardless of how small the area of interest is (slow for
-country-sized files, see memory/performance-investigations.md). Doing that lazily, once per
-clip's first cache miss, would stall that clip's GPU worker for however long its country's file
-takes to scan. So this script also builds a SQLite R-tree spatial index over each region's
-highway ways right after downloading it (see natix_reality.ego.odometry.map_match._build_spatial_index) --
-another one-time, per-region cost, after which any future bbox query (any tile, any clip, even
-ones not known about yet) is an indexed lookup taking on the order of milliseconds instead.
+GPS fusion crops the roads around a recording from these extracts locally (natix_reality/ego/gps_osm/map_match.py).
+A raw .osm.pbf has no spatial index, so a SQLite R-tree index over each region's highway ways is built after the
+download; any later bounding-box lookup then takes milliseconds.
 
 Usage:
     python -m natix_reality.osm.download_extracts --out_dir DIR [--workers 6] [--index_workers 4] \\
         [--dry_run] [--skip_index]
 
---dry_run: just HEAD-request every URL and report total size, without downloading or indexing.
---skip_index: download only, skip spatial-index building (e.g. to re-run indexing separately).
+--dry_run: only HEAD-request every URL and report the total size.
+--skip_index: download only, skip building the spatial indexes.
 
-Output layout: {out_dir}/{region_key}.osm.pbf (+ {region_key}.osm.pbf.spatial_index.sqlite),
-where region_key matches what natix_reality/osm/geofabrik.py's region_key_for_clip(country, state)
-returns (see that function -- kept in sync with REGION_SLUGS below).
+Output: {out_dir}/{region_key}.osm.pbf and {region_key}.osm.pbf.spatial_index.sqlite, where region_key is a key
+of natix_reality/osm/geofabrik.py with "/" replaced by "_" (e.g. "United States_Ohio").
 """
 import argparse
 import concurrent.futures
@@ -35,7 +21,7 @@ import os
 import sys
 import urllib.request
 
-from natix_reality.osm.geofabrik import BASE, all_targets  # noqa: E402
+from natix_reality.osm.geofabrik import BASE, all_targets
 
 
 def _head_size(path):
@@ -57,9 +43,7 @@ def _download(path, dest):
 
 
 def _index_one(dest):
-    """Runs in its own process (ProcessPoolExecutor) -- building a spatial index is CPU-bound
-    Python-level work (iterating pyosmium objects, SQLite inserts), so real parallelism across
-    regions needs separate processes, not threads (which would just serialize on the GIL)."""
+    """Build the spatial index of one extract. Runs in its own process: the work is CPU-bound Python."""
     from natix_reality.ego.gps_osm.map_match import _build_spatial_index, _spatial_index_path
 
     index_path = _spatial_index_path(dest)
@@ -72,8 +56,9 @@ def _index_one(dest):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--out_dir", required=True)
-    p.add_argument("--workers", type=int, default=6, help="Concurrent downloads -- Geofabrik is a plain CDN, not rate-limited like Overpass, so a handful in parallel is fine")
-    p.add_argument("--index_workers", type=int, default=4, help="Concurrent spatial-index builds (separate processes, CPU-bound) -- each can use several GB RAM for a large country, so don't set this too high relative to available memory")
+    p.add_argument("--workers", type=int, default=6, help="Concurrent downloads")
+    p.add_argument("--index_workers", type=int, default=4,
+                   help="Concurrent spatial-index builds (processes); a large country can need several GB of RAM")
     p.add_argument("--dry_run", action="store_true", help="Only HEAD-check sizes, don't download or index")
     p.add_argument("--skip_index", action="store_true", help="Download only, skip spatial-index building")
     args = p.parse_args()

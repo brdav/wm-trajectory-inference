@@ -1,39 +1,33 @@
-"""Which pre-downloaded OSM region extract(s) to use for a clip's GPS fusion.
+"""Which pre-downloaded OSM region extracts to use for the GPS fusion of a recording.
 
-Clips are sometimes filed under the wrong country/state folder, so the region is chosen by where the
-clip's GPS fixes are (distance to the centroid tables in country_regions.py / us_regions.py), falling
-back to the folder-labeled region. Used by natix_reality/ego/batch.py and scripts/tools/refuse_gps.py.
+Recordings are sometimes filed under the wrong country or state folder, so the region is chosen by where the GPS
+fixes are (distance to the centroids in country_regions.py and us_regions.py), falling back to the region of the
+folder. Used by natix_reality/ego/batch.py.
 """
 import csv
 import math
 from pathlib import Path
 
-from natix_reality.osm import country_regions
-from natix_reality.osm import us_regions
+from natix_reality.osm import country_regions, us_regions
 
-# Clips filed under the wrong country folder (e.g. an "Austria" recording near the Croatian/Bosnian border whose
-# own crop finds no roads in Austria's extract): dataset-folder-name -> ordered fallback region keys to try (same
-# keying as folder_region / download_osm_extracts.py). Add entries as mislabeled clips are found.
+# Recordings filed under the wrong country (e.g. an "Austria" recording near the Croatian or Bosnian border whose
+# crop finds no roads in the Austrian extract): folder region -> ordered fallback regions to try.
 FALLBACK_REGIONS = {
     "Austria": ["Croatia", "Bosnia and Herzegovina"],
 }
 
 
 def folder_region(rel_path):
+    """The region key of the folder a recording is filed under: the country, or "United States_<State>"."""
     country = rel_path.parts[0]
     return f"{country}_{rel_path.parts[1]}" if country == "United States" else country
 
 
 def region_pbf_path(rel_path, osm_extracts_dir, region_name=None):
-    """rel_path: a clip's video path relative to dataset_root. Returns the pre-downloaded
-    region extract's path (see natix_reality/osm/download_extracts.py's naming -- "United States"
-    clips are keyed by "United States_<State>", every other country by its own name directly)
-    if osm_extracts_dir is set AND that region's extract actually exists there, else None (GPS
-    fusion is required to have a region extract -- see natix_reality/ego/odometry/pipeline.py's --osm_region_pbf_path -- so a
-    clip whose region isn't covered here just has its GPS fusion skipped, non-fatally).
+    """Path of the region extract of a recording (rel_path: its video path relative to the dataset root).
 
-    region_name: override the region key resolved from rel_path -- used to look up a fallback
-    region (see FALLBACK_REGIONS) instead of the clip's own labeled region.
+    None if osm_extracts_dir is unset or the extract does not exist there (GPS fusion is then skipped for the
+    recording). region_name overrides the region resolved from rel_path, to look up a fallback region.
     """
     if not osm_extracts_dir:
         return None
@@ -43,20 +37,17 @@ def region_pbf_path(rel_path, osm_extracts_dir, region_name=None):
 
 
 def fallback_region_pbf_paths(rel_path, osm_extracts_dir):
-    """Returns the ordered list of candidate fallback extract paths that actually exist on disk
-    (see FALLBACK_REGIONS) -- align_trajectory_to_roads tries each in turn until one has roads
-    near the clip's GPS fixes. Empty list if this region has no configured fallback."""
+    """The configured fallback extracts (see FALLBACK_REGIONS) of a recording that exist on disk, in order."""
     fallback_regions = FALLBACK_REGIONS.get(folder_region(rel_path), [])
     paths = (region_pbf_path(rel_path, osm_extracts_dir, region_name=r) for r in fallback_regions)
     return [p for p in paths if p is not None]
 
 
 def read_latlon_centroid(csv_path):
-    """Cheap best-effort mean (lat, lon) of a natix FRONT_*.csv's real (non-'na') GPS fixes, or
-    None if the file is missing/unreadable or has no real fixes. Deliberately NOT
-    natix_reality.ego.gps_osm.gps.load_gps_fixes -- that also does frame-number/fps alignment and a UTM
-    projection that this doesn't need, and clips_to_process calls this for every not-yet-processed
-    US clip on every run, so keeping it a minimal single-pass CSV scan matters.
+    """Mean (lat, lon) of the real (non-'na') GPS fixes of a FRONT_*.csv, or None if missing, unreadable or empty.
+
+    A minimal single-pass scan, as it runs for every recording when the batch is set up; load_gps_fixes does
+    more than needed here.
     """
     try:
         with open(csv_path, newline="") as f:
@@ -75,21 +66,12 @@ def read_latlon_centroid(csv_path):
 
 
 def all_region_candidates(video_path, osm_extracts_dir):
-    """GPS-centroid-based region resolution across BOTH US states and every other downloaded
-    country, searched TOGETHER as one combined, distance-ranked list -- regardless of which
-    folder (US state or country) the clip happens to be filed under. Some clips are filed under
-    the wrong region entirely, including across the US/country boundary itself (confirmed on real
-    clips: several "United States"-labeled clips actually in Puerto Rico -- which lives in
-    natix_reality/osm/country_regions.py's table since its extract is named like a country ("Puerto
-    Rico.osm.pbf"), not a state, so a search restricted to US states alone could never reach it;
-    also a "Canada"-labeled clip sitting right on the US border). Searching one merged space
-    instead of two separate ones (US-only vs. country-only) means neither direction of that
-    mislabeling needs its own special case.
+    """Region extracts ranked by distance from the recording's GPS centroid, US states and countries together.
 
-    Returns (primary_path, fallback_paths) ordered by distance from the clip's own GPS centroid,
-    restricted to regions that actually have a downloaded extract; (None, []) if the clip's GPS
-    centroid can't be determined (missing/empty/all-'na' CSV) -- caller falls back to folder-based
-    resolution in that case.
+    One merged ranking handles recordings mislabeled across the US/country boundary too (e.g. a "United States"
+    recording in Puerto Rico, which is keyed like a country). Only regions with a downloaded extract count.
+
+    Returns (primary_path, fallback_paths); (None, []) if the GPS centroid cannot be determined.
     """
     centroid = read_latlon_centroid(video_path.with_suffix(".csv"))
     if centroid is None:
@@ -118,17 +100,15 @@ def all_region_candidates(video_path, osm_extracts_dir):
 
 
 def region_candidates(rel_path, video_path, osm_extracts_dir):
-    """Unified region-selection entry point used by both clips_to_process (batch_infer.py) and
-    refuse_gps.py's --resume re-fusion path. Returns (primary_path_or_None, fallback_paths).
+    """Region extracts for a recording: (primary_path_or_None, fallback_paths).
+
+    Chosen by GPS position; without a usable GPS centroid, the folder-labeled region and its configured
+    fallbacks.
     """
     if not osm_extracts_dir:
         return None, []
     primary, fallback = all_region_candidates(video_path, osm_extracts_dir)
     if primary is not None:
         return primary, fallback
-    # No usable GPS centroid (e.g. all-'na' CSV) -- degrade to the folder-labeled region rather
-    # than skipping region resolution entirely; natix_reality/ego/gps_osm/fusion.py's own "No real GPS fixes"
-    # handling already covers the case where GPS fusion can't run at all, so this fallback (and
-    # FALLBACK_REGIONS, e.g. Austria->Croatia/Bosnia) is only actually exercised for the rarer
-    # partial-GPS-data case now that the GPS-centroid path above handles the common one.
+    # no usable GPS centroid: use the region of the folder
     return region_pbf_path(rel_path, osm_extracts_dir), fallback_region_pbf_paths(rel_path, osm_extracts_dir)

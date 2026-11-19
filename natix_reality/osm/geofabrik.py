@@ -1,19 +1,14 @@
-"""Catalogue of the OSM region extracts this dataset needs, on Geofabrik (https://download.geofabrik.de).
-Region keys are what the rest of the pipeline uses: the dataset's country folder name, or "United States_<State>".
-Used by natix_reality/osm/download_extracts.py (downloads them) and natix_reality/map_images/renderer.py (boundary polygons)."""
+"""Catalogue of the OSM region extracts the dataset needs, on Geofabrik (https://download.geofabrik.de).
+
+Region keys are the dataset's country folder names, or "United States/<State>". Used by
+natix_reality/osm/download_extracts.py (downloads them) and natix_reality/map_images/renderer.py (boundaries).
+"""
 
 BASE = "https://download.geofabrik.de"
 
-# natix dataset country-folder name -> Geofabrik path (relative to BASE, without -latest.osm.pbf).
-# Ireland has no Republic-of-Ireland-only extract on Geofabrik; "ireland-and-northern-ireland" is
-# the only/correct option (also covers Northern Ireland/UK territory).
-#
-# Czech Republic and Liechtenstein aren't natix dataset folders -- added once real clips filed
-# under other countries turned out to actually be located there (confirmed: a "Spain"-labeled
-# clip actually near Brno, Czech Republic; several "Austria"-labeled clips actually in
-# Liechtenstein, near Vaduz) -- same mislabeling pattern as natix_reality/osm/country_regions.py's other
-# entries, just two more neighbors that happened not to have any of their OWN natix folder to
-# already guarantee coverage.
+# Country folder name -> Geofabrik path (relative to BASE, without -latest.osm.pbf). Geofabrik has no
+# Republic-of-Ireland-only extract; "ireland-and-northern-ireland" is the closest. Czech Republic and
+# Liechtenstein are no dataset folders but neighbors where mislabeled recordings are located.
 EUROPE_COUNTRIES = {
     "Austria": "austria", "Belgium": "belgium", "Croatia": "croatia",
     "Czech Republic": "czech-republic", "Finland": "finland", "France": "france",
@@ -30,22 +25,13 @@ OTHER_REGIONS = {
     "Canada": "north-america/canada",
     "Puerto Rico": "north-america/us/puerto-rico",
     "Japan": "asia/japan",
-    # Not a natix dataset country folder -- a fallback-only region for clips mislabeled as
-    # Austria (confirmed: GPS fixes ~300km south of Austria, in Bosnia and Herzegovina). See
-    # natix_reality/osm/regions.py's FALLBACK_REGIONS.
+    # not a dataset country folder: a fallback region for recordings filed under Austria
     "Bosnia and Herzegovina": "europe/bosnia-herzegovina",
 }
 
-# "United States" clips are nested one level deeper (natix's own layout: United States/<State>/...,
-# unlike every other country here) -- each state maps to its own Geofabrik us/<slug> extract.
-#
-# Includes every US state + DC, not just the ones natix's own folder layout happens to have --
-# clips are sometimes filed under the wrong state (confirmed on real clips, see
-# natix_reality/osm/us_regions.py's docstring), so a clip's *true* location can land in a state that has
-# no folder of its own in the dataset at all (e.g. a clip filed under "Rhode Island" but actually
-# in New Hampshire, which otherwise wouldn't have an extract downloaded here). GPS-centroid-based
-# region selection (natix_reality/osm/regions.py's `region_candidates`) needs the full set to have
-# anywhere to actually resolve a mislabeled clip to.
+# US recordings are nested one level deeper (United States/<State>/...). Every state and DC is listed, not only
+# those with a dataset folder, because recordings are sometimes filed under the wrong state and the region is
+# chosen by GPS position (natix_reality/osm/regions.py).
 US_STATE_SLUGS = {
     "Alabama": "alabama", "Alaska": "alaska", "Arizona": "arizona", "Arkansas": "arkansas",
     "California": "california", "Colorado": "colorado", "Connecticut": "connecticut",
@@ -66,16 +52,6 @@ US_STATE_SLUGS = {
 }
 
 
-def region_key_for_clip(country, state=None):
-    """country/state as they appear in the dataset's own folder names. Returns the same
-    region_key build_network's region-extract lookup uses -- keep any change here in sync with
-    natix_reality/ego/gps_osm/map_match.py.
-    """
-    if country == "United States":
-        return f"United States/{state}"
-    return country
-
-
 def all_targets():
     """Yields (region_key, geofabrik_path) for every extract this dataset needs."""
     for name, slug in EUROPE_COUNTRIES.items():
@@ -83,4 +59,4 @@ def all_targets():
     for name, path in OTHER_REGIONS.items():
         yield name, path
     for state, slug in US_STATE_SLUGS.items():
-        yield region_key_for_clip("United States", state), f"north-america/us/{slug}"
+        yield f"United States/{state}", f"north-america/us/{slug}"

@@ -1,7 +1,10 @@
 """Export the finished ego trajectories in the release format.
 
-Input: the working data of the earlier stages -- the stage-1 run log (`_pipeline/ego_runs.jsonl`), the QC table, the
-depth-scale records, and the working `result.npz` of every recording inside the session zips of --traj_root.
+Input: the working data of the earlier stages: the run log of the visual odometry (`_pipeline/ego_runs.jsonl`), the QC
+table (natix_reality.ego.quality), the depth-scale records (natix_reality.ego.depth_scale, integrate_depth_scale) and
+the working `result.npz` of every recording inside the session zips of --traj_root. For each recording the GPS scale
+and the depth-based scale are combined into one decision (which poses to release, with which scale), as described by
+the functions below.
 
 Output under --release_root:
   recordings.jsonl       one row per recording (see docs/schema.md)
@@ -19,10 +22,12 @@ The status of a recording follows the processing steps of the paper:
 Usage:  python3 -m natix_reality.ego.export [--dry_run] [--limit_sessions N]
 """
 import argparse
+import csv
 import dataclasses
 import datetime
 import io
 import json
+import math
 import os
 import sys
 import zipfile
@@ -36,14 +41,16 @@ from natix_reality import paths
 from natix_reality.config import CHECKS, DEPTH_CHECK, DEPTH_SCALE
 
 TRAJ_ROOT = paths.TRAJ_ROOT
-DATASET_ROOT = paths.DATASET_ROOT.rstrip("/") + "/"  # clip_ids are DATASET_ROOT + the dataset-relative path
+DATASET_ROOT = paths.DATASET_ROOT.rstrip("/") + "/"  # recording id = DATASET_ROOT + path of the video in the dataset
 PIPELINE_DIR = paths.PIPELINE_DIR
 METRIC_MANIFEST = f"{PIPELINE_DIR}/manifest_metric_scale.jsonl"
 INTEGRATION_LOG = f"{PIPELINE_DIR}/integration_log.jsonl"
 FUSED_STATUSES = {"ok", "no_route_match"}
 
 
-def split_clip_id(clip_id):
+def split_recording_id(clip_id):
+    """Recording id -> (session, path of the recording's result.npz inside the session zip), (None, None) if the id is
+    not under the dataset root."""
     rel = clip_id[len(DATASET_ROOT):-len(".mp4")] if clip_id.startswith(DATASET_ROOT) else None
     if rel is None:
         return None, None
@@ -52,20 +59,21 @@ def split_clip_id(clip_id):
 
 
 def step_length(poses):
+    """Path length of the camera positions of (N,4,4) poses."""
     return float(np.linalg.norm(np.diff(poses[:, :3, 3], axis=0), axis=1).sum())
 
 
 def gps_scales_for_session(args):
-    """{clip_id: scale | None} for one session zip."""
-    session, clips, traj_root = args
+    """{recording id: GPS scale | None} for one session zip (GPS scale = fused / visual-odometry path length)."""
+    session, recordings, traj_root = args
     out = {}
     try:
         z = zipfile.ZipFile(Path(traj_root) / (session + ".zip"))
     except Exception:
-        return {cid: None for cid, _ in clips}
+        return {cid: None for cid, _ in recordings}
     with z:
         names = set(z.namelist())
-        for cid, inner in clips:
+        for cid, inner in recordings:
             scale = None
             try:
                 if inner in names:
@@ -82,7 +90,8 @@ def gps_scales_for_session(args):
     return out
 
 
-def latest_by_clip(path):
+def latest_by_recording(path):
+    """{recording id: latest record} of a jsonl log whose records carry `clip_id`."""
     latest = {}
     with open(path) as f:
         for line in f:
@@ -93,10 +102,8 @@ def latest_by_clip(path):
 
 
 def load_qc(path):
-    """{clip_id: qc dict} from clip_qc.py's CSV (clip column = path relative to the dataset root)."""
-    import csv
-    import math
-
+    """{recording id: QC dict} from the CSV of natix_reality.ego.quality (column `clip`: path relative to the dataset
+    root)."""
     def val(k, v):
         if v in ("", None):
             return None
@@ -104,7 +111,8 @@ def load_qc(path):
             return v == "True"
         if k == "n_keyframes":
             return int(float(v))
-        if k in ("slam_valid_until_s", "gps_extent_m", "fused_over_gps_len", "fused_max_window_mps", "slam_max_step_ratio"):
+        if k in ("slam_valid_until_s", "gps_extent_m", "fused_over_gps_len", "fused_max_window_mps",
+                 "slam_max_step_ratio"):
             f = float(v)
             return None if math.isnan(f) else f
         return v
@@ -119,51 +127,54 @@ def load_qc(path):
 
 
 def integration_status(log_path):
-    """{clip_id: {"state": "mismatch"} | {"state": "integrated", "transferred": {...} | None}} from
-    integrate_metric_scale.py's append-only log; the LATEST record per clip wins (so a clip that
-    mismatched in an early run but was integrated later is not stuck as mismatch).
-    "mismatch" = the rerun used for the scale did not reproduce the stored poses and the
-    trajectories were too different to transfer the scale (see integrate_metric_scale.py)."""
+    """{recording id: {"state": "mismatch"} | {"state": "integrated", "transferred": {...} | None}} from the append-only
+    log of integrate_depth_scale; the latest record per recording wins. "mismatch": the rerun used for the depth scale
+    did not reproduce the stored poses and the trajectories were too different to transfer the scale."""
     status = {}
     if log_path and Path(log_path).exists():
-        for line in open(log_path):
-            r = json.loads(line)
-            cid = lambda inner: f"{DATASET_ROOT}{r['session']}/{inner[:-len('/result.npz')]}.mp4"
-            for inner, why in r.get("skipped", {}).items():
-                if why == "mismatch":
-                    status[cid(inner)] = {"state": "mismatch"}
-            for inner in r.get("updated_inner", []):
-                status[cid(inner)] = {"state": "integrated", "transferred": r.get("transferred", {}).get(inner)}
+        with open(log_path) as f:
+            for line in f:
+                r = json.loads(line)
+
+                def video_of(inner):
+                    return f"{DATASET_ROOT}{r['session']}/{inner[:-len('/result.npz')]}.mp4"
+
+                for inner, why in r.get("skipped", {}).items():
+                    if why == "mismatch":
+                        status[video_of(inner)] = {"state": "mismatch"}
+                for inner in r.get("updated_inner", []):
+                    status[video_of(inner)] = {"state": "integrated",
+                                               "transferred": r.get("transferred", {}).get(inner)}
     return status
 
 
-DEPTH_CHECK.agree = (0.8, 1.25)        # depth/GPS scale ratio counted as agreement (depth scale is only ~+-10%)
-DEPTH_CHECK.clear = (1 / 1.5, 1.5)     # outside this: the two estimates clearly contradict each other
-
-
 def scale_check(gps, m, state):
-    """Cross-check of a GPS-fused scale (clip_qc route needs_scale_check) against the depth-based one.
-    m = that clip's estimate_metric_scale manifest record, state = its integration status.
-    verdict: confirmed (ratio in DEPTH_CHECK.agree) | ambiguous | contradicted (ratio outside DEPTH_CHECK.clear) |
-             unavailable (no/failed/mismatched depth scale, or fewer than DEPTH_CHECK.min_frames frames).
-    confidence: "high" when the per-frame depth estimates are consistent (scale_rel_iqr <=
-    DEPTH_CHECK.max_rel_iqr): the verdict is judged on the median ratio. "low" (noisy estimates): a clip can
-    only be contradicted if the WHOLE interquartile range of its per-frame scales lies outside DEPTH_CHECK.clear on one
-    side; "confirmed" needs the median in DEPTH_CHECK.agree; anything else is ambiguous. So noisy depth can no longer
-    block a verdict, but it cannot condemn a clip on a single unlucky median either."""
+    """Cross-check of a GPS scale (QC route needs_scale_check) against the depth-based one.
+
+    m = the depth-scale record of the recording, state = its integration status. The verdict is
+      confirmed     the ratio depth/GPS scale is in DEPTH_CHECK.agree
+      contradicted  the ratio is outside DEPTH_CHECK.clear
+      ambiguous     in between
+      unavailable   no/failed/mismatched depth scale, or fewer than DEPTH_CHECK.min_frames frames.
+    The confidence is "high" when the per-frame depth scales are consistent (scale_rel_iqr <= DEPTH_CHECK.max_rel_iqr):
+    the verdict is judged on the median ratio. With "low" confidence (noisy estimates) a recording is only contradicted
+    if the whole interquartile range of its per-frame scales lies outside DEPTH_CHECK.clear on one side, and confirmed
+    if the median is in DEPTH_CHECK.agree; anything else is ambiguous."""
     out = {"depth_scale": None, "ratio": None, "verdict": "unavailable", "confidence": None,
            "n_frames_used": None, "scale_rel_iqr": None}
     if gps is None or m is None or not m.get("ok") or (state or {}).get("state") == "mismatch":
         return out
     tr = (state or {}).get("transferred") or {}
-    depth, p25, p75 = tr.get("scale", m["scale"]), tr.get("scale_p25", m["scale_p25"]), tr.get("scale_p75", m["scale_p75"])
+    depth = tr.get("scale", m["scale"])
+    p25, p75 = tr.get("scale_p25", m["scale_p25"]), tr.get("scale_p75", m["scale_p75"])
     out.update(depth_scale=depth, ratio=depth / gps, n_frames_used=m["n_frames_used"], scale_rel_iqr=m["scale_rel_iqr"])
     if m["n_frames_used"] < DEPTH_CHECK.min_frames:
         return out
     r = out["ratio"]
     if m["scale_rel_iqr"] <= DEPTH_CHECK.max_rel_iqr:
         out["confidence"] = "high"
-        out["verdict"] = "confirmed" if DEPTH_CHECK.agree[0] <= r <= DEPTH_CHECK.agree[1] else "contradicted" if not (DEPTH_CHECK.clear[0] <= r <= DEPTH_CHECK.clear[1]) else "ambiguous"
+        out["verdict"] = ("confirmed" if DEPTH_CHECK.agree[0] <= r <= DEPTH_CHECK.agree[1] else
+                          "contradicted" if not (DEPTH_CHECK.clear[0] <= r <= DEPTH_CHECK.clear[1]) else "ambiguous")
     else:
         out["confidence"] = "low"
         lo, hi = p25 / gps, p75 / gps
@@ -173,9 +184,9 @@ def scale_check(gps, m, state):
 
 
 def adjudicate(chk, q):
-    """A contradicted cross-check on a clip that was only flagged for its map-matching error already passed the
-    length-ratio checks: the fused path is 0.8-1.25x the raw GPS track length, an estimate that does not
-    depend on depth. GPS fit and GPS track length agree against the depth scale (2 vs 1): keep the GPS scale.
+    """Tie-break for a contradicted cross-check. A recording that was only flagged for its map-matching error already
+    passed the length-ratio checks: its fused path length agrees with the raw GPS track, an estimate that does not
+    depend on depth. The GPS fit and the GPS track length then outweigh the depth scale: keep the GPS scale.
     Returns the adjudication tag or None."""
     ratio = q.get("fused_over_gps_len")
     if (chk["verdict"] == "contradicted" and q.get("scale_reason") == "map_match_error_high"
@@ -185,16 +196,17 @@ def adjudicate(chk, q):
 
 
 def pose_source(r):
-    """The one field downstream should branch on: which poses of this clip's result.npz to use.
-        fused   fused_poses   (clip_qc route use_fused: GPS/road-fused, metric; also route
-                              needs_scale_check unless the depth scale clearly contradicts it)
-        metric  metric_poses  (route needs_metric_scale and a depth-based scale exists)
-        static  the vehicle barely moved (clip_qc route static: < 4 keyframes and a raw GPS extent
-                < 30 m); poses are ~stationary, there is no meaningful trajectory or scale
-        none    no usable poses (SLAM failed, no scale could be obtained, or a needs_scale_check
-                clip whose GPS scale is clearly contradicted by the depth scale -- we cannot tell
-                which of the two is wrong, so neither is trusted)
-    plus a short reason (the clip_qc reason, or why no scale)."""
+    """Which poses of a recording to release, and why: (source, reason).
+
+    source:
+        fused   fused_poses: QC route use_fused (GPS/road-fused, metric), or needs_scale_check unless the depth
+                scale clearly contradicts it
+        metric  metric_poses: route needs_metric_scale and a depth-based scale exists
+        static  the vehicle barely moved (route static): no meaningful trajectory or scale
+        none    no usable poses: the visual odometry failed, no scale could be obtained, or the GPS scale of a
+                needs_scale_check recording is clearly contradicted by the depth scale (it is unknown which of the
+                two is wrong, so neither is trusted)
+    reason: the QC reason, or why there is no scale."""
     q, m = r["qc"], r["metric_scale"]
     if q["route"] == "use_fused":
         return "fused", "gps_fusion"
@@ -206,7 +218,8 @@ def pose_source(r):
             if (r.get("scale_check") or {}).get("adjudication") == "gps_length_supports_fused":
                 return "fused", "gps_length_supports_fused"
             return "none", "scale_contradicted"
-        return "fused", {"confirmed": "gps_confirmed_by_depth", "ambiguous": "gps_ambiguous_vs_depth"}.get(v, "gps_unchecked")
+        reasons = {"confirmed": "gps_confirmed_by_depth", "ambiguous": "gps_ambiguous_vs_depth"}
+        return "fused", reasons.get(v, "gps_unchecked")
     if q["route"] == "needs_metric_scale":
         if m.get("source") == "metric_depth":
             return "metric", q.get("scale_reason") or "needs_metric_scale"
@@ -215,6 +228,7 @@ def pose_source(r):
 
 
 def metric_depth_entry(r):
+    """The `metric_scale` entry from a depth-scale record: the scale with its statistics, or why it failed."""
     if r.get("ok"):
         return {"source": "metric_depth", "scale": r["scale"], "scale_p25": r["scale_p25"],
                 "scale_p75": r["scale_p75"], "scale_rel_iqr": r["scale_rel_iqr"],
@@ -227,10 +241,10 @@ def metric_depth_entry(r):
 
 
 def metric_scale_entry(qc_row, gps, metric_rec, integ_state, mismatched):
-    """The `metric_scale` entry of one clip, plus its cross-check (None unless the QC route is needs_scale_check).
-    qc_row: the clip's clip_qc row (or None), gps: its GPS-fused scale (or None), metric_rec: its
-    estimate_metric_scale record (or None), integ_state: its integration status, mismatched: the depth rerun
-    did not reproduce the stored poses."""
+    """The `metric_scale` entry of one recording, plus its cross-check (None unless the QC route is needs_scale_check).
+
+    qc_row: its QC row (or None), gps: its GPS scale (or None), metric_rec: its depth-scale record (or None),
+    integ_state: its integration status, mismatched: the depth rerun did not reproduce the stored poses."""
     route = (qc_row or {}).get("route")
     chk = None
     if route == "needs_scale_check":
@@ -243,19 +257,20 @@ def metric_scale_entry(qc_row, gps, metric_rec, integ_state, mismatched):
             entry = {"source": None, "scale": None, "status": "scale_contradicted", "reason": "scale_contradicted",
                      "gps_fusion_scale": gps, "depth_scale": chk["depth_scale"]}
     elif mismatched:
-        entry = {"source": None, "scale": None, "status": "failed", "reason": "rerun_poses_mismatch",
-                 "error": "rerun_poses_mismatch: SLAM rerun for the depth-based scale did not reproduce the stored poses"}
         if gps is not None:
-            entry.update(source="gps_fusion", scale=gps, status=None, error=None)
-            entry = {k: v for k, v in entry.items() if v is not None or k in ("source", "scale")}
+            entry = {"source": "gps_fusion", "scale": gps, "reason": "rerun_poses_mismatch"}
+        else:
+            entry = {"source": None, "scale": None, "status": "failed", "reason": "rerun_poses_mismatch",
+                     "error": "rerun_poses_mismatch: the rerun for the depth-based scale did not reproduce the "
+                              "stored poses"}
     elif metric_rec is not None:
-        # a clip deliberately routed through estimate_metric_scale.py: its metric-depth scale wins; the GPS-fit
-        # scale (only exists for clips that still have fused_poses, e.g. no_route_match) is kept next to it
+        # routed to the depth step on purpose: the depth scale wins; the GPS scale (only recordings that still have
+        # fused_poses, e.g. no_route_match) is kept next to it
         entry = metric_depth_entry(metric_rec)
         tr = (integ_state or {}).get("transferred")
         if tr and entry["source"] == "metric_depth":
-            # the scale was computed on a SLAM rerun whose gauge differed from the stored run: use the value
-            # transferred to the stored poses (what is in result.npz)
+            # the scale belongs to a rerun whose gauge differed from the stored poses: use the value transferred to
+            # the stored poses (the one in result.npz)
             entry.update(scale=tr["scale"], scale_p25=tr["scale_p25"], scale_p75=tr["scale_p75"],
                          scale_transferred=True, transfer_residual=tr["resid_max_over_pathlen"])
         if gps is not None:
@@ -263,15 +278,14 @@ def metric_scale_entry(qc_row, gps, metric_rec, integ_state, mismatched):
     elif gps is not None:
         entry = {"source": "gps_fusion", "scale": gps}
     else:
-        # no GPS-fused scale and never sent to the depth step (e.g. SLAM failed): say so explicitly
+        # no GPS scale and not sent to the depth step (e.g. the visual odometry failed)
         entry = {"source": None, "scale": None, "status": "not_attempted", "reason": route or "no_scale_available"}
     return entry, chk
 
 
 def update_row(r, qc_row, qc_version, gps, metric_rec, integ_state, mismatched):
-    """Set qc, metric_scale, scale_check and pose_source of one manifest row in place. Returns the row's
+    """Set qc, metric_scale, scale_check and pose_source of one run record in place. Returns the record's
     metric_scale category for the summary."""
-    r.pop("scale_check", None)  # recomputed for needs_scale_check rows; never keep a stale one
     entry, chk = metric_scale_entry(qc_row, gps, metric_rec, integ_state, mismatched)
     if chk is not None:
         r["scale_check"] = chk
@@ -288,16 +302,16 @@ def update_row(r, qc_row, qc_version, gps, metric_rec, integ_state, mismatched):
 
 
 def compute_gps_scales(rows, traj_root, workers, limit_sessions):
-    """GPS-fused scale per clip_id (fused/slam step-length ratio), read from the session zips."""
+    """GPS scale per recording id (fused / visual-odometry path length), read from the session zips."""
     by_session = defaultdict(list)
     for r in rows:
         status = (r.get("gps_fusion") or {}).get("status")
         if r.get("ok") and status in FUSED_STATUSES:
-            session, inner = split_clip_id(r["clip_id"])
+            session, inner = split_recording_id(r["clip_id"])
             if session:
                 by_session[session].append((r["clip_id"], inner))
     sessions = sorted(by_session)[:limit_sessions]
-    print(f"{len(rows)} rows; computing GPS scale for {sum(len(by_session[s]) for s in sessions)} clips "
+    print(f"{len(rows)} rows; computing GPS scale for {sum(len(by_session[s]) for s in sessions)} recordings "
           f"in {len(sessions)} session zips...", flush=True)
     gps_scale = {}
     with ProcessPoolExecutor(workers) as pool:
@@ -309,20 +323,19 @@ def compute_gps_scales(rows, traj_root, workers, limit_sessions):
     return gps_scale
 
 
-
 STATUS_OF_SOURCE = {"fused": "placed", "metric": "scaled", "static": "static", "none": "failed"}
 
 
 def recording_path(clip_id):
-    """Recording path relative to the dataset root."""
+    """Path of the recording's video relative to the dataset root."""
     return clip_id[len(DATASET_ROOT):] if clip_id.startswith(DATASET_ROOT) else clip_id
 
 
 def release_row(r):
-    """The release row of one recording from its internal row (stage-1 record + qc, metric_scale, scale_check,
+    """The release row of one recording from its internal record (run record + qc, metric_scale, scale_check,
     pose_source)."""
     source, reason = r.get("pose_source"), r.get("pose_source_reason")
-    if source is None:  # no QC row: the run itself did not produce a usable result
+    if source is None:  # no QC row: the run did not produce a usable result
         source, reason = "none", "processing_error"
     status = STATUS_OF_SOURCE[source]
     q, fusion, chk = r.get("qc") or {}, r.get("gps_fusion") or {}, r.get("scale_check")
@@ -339,7 +352,8 @@ def release_row(r):
         "n_keyframes": q.get("n_keyframes"),
         "calibrated": r.get("fixed_intrinsics"),
         "osm_region": os.path.basename(region)[:-len(".osm.pbf")] if region else None,
-        "map_match_error_m": ({"mean": mm_mean, "max": fusion.get("map_match_error_max_m")} if mm_mean is not None else None),
+        "map_match_error_m": ({"mean": mm_mean, "max": fusion.get("map_match_error_max_m")}
+                              if mm_mean is not None else None),
         "checks": {"gps_length_ratio": q.get("fused_over_gps_len"), "max_speed_mps": q.get("fused_max_window_mps"),
                    "depth_gps_ratio": chk["ratio"] if chk else None, "depth_check": chk["verdict"] if chk else None},
     }
@@ -372,8 +386,8 @@ def utm_epsg_of(clip_id):
 
 
 def export_session(args):
-    """Writes the release zip of one session. -> {clip_id: error text} for recordings whose trajectory could not be exported."""
-    session, items, traj_root, release_root = args  # items: [(clip_id, inner, status)]
+    """Write the release zip of one session. Returns {recording id: error text} for the recordings that failed."""
+    session, items, traj_root, release_root = args  # items: [(recording id, result.npz path in the zip, status)]
     errors = {}
     members = {}
     try:
@@ -402,6 +416,7 @@ def export_session(args):
 
 
 def write_jsonl(rows, path):
+    """Write `rows` as jsonl, atomically."""
     tmp = Path(str(path) + f".tmp-{os.getpid()}")
     with open(tmp, "w") as f:
         for r in rows:
@@ -411,7 +426,7 @@ def write_jsonl(rows, path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--runs", default=paths.runs_manifest(TRAJ_ROOT), help="stage-1 run log")
+    ap.add_argument("--runs", default=paths.runs_manifest(TRAJ_ROOT), help="run log of the visual odometry")
     ap.add_argument("--traj_root", default=TRAJ_ROOT, help="working output of the earlier stages (session zips)")
     ap.add_argument("--release_root", default=paths.RELEASE_ROOT)
     ap.add_argument("--metric_manifest", default=METRIC_MANIFEST)
@@ -423,13 +438,14 @@ def main():
     ap.add_argument("--dry_run", action="store_true", help="print the summary; write nothing")
     args = ap.parse_args()
 
-    rows = latest_by_clip(args.runs)
-    rows = list(rows.values())
-    metric = latest_by_clip(args.metric_manifest)
+    rows = list(latest_by_recording(args.runs).values())
+    metric = latest_by_recording(args.metric_manifest)
     qc = load_qc(args.qc_csv)
     qc_cfg = {}
-    if Path(str(args.qc_csv) + ".config.json").exists():
-        qc_cfg = json.load(open(str(args.qc_csv) + ".config.json"))
+    qc_cfg_path = Path(str(args.qc_csv) + ".config.json")
+    if qc_cfg_path.exists():
+        with open(qc_cfg_path) as f:
+            qc_cfg = json.load(f)
     integ = integration_status(args.integration_log)
     mismatched = {c for c, v in integ.items() if v["state"] == "mismatch"}
     gps_scale = compute_gps_scales(rows, args.traj_root, args.workers, args.limit_sessions)
@@ -448,13 +464,14 @@ def main():
     by_session = defaultdict(list)
     for r in rows:
         if status_of[r["clip_id"]] in ("placed", "scaled"):
-            session, inner = split_clip_id(r["clip_id"])
+            session, inner = split_recording_id(r["clip_id"])
             if session:
                 by_session[session].append((r["clip_id"], inner, status_of[r["clip_id"]]))
     sessions = sorted(by_session)[:args.limit_sessions]
     errors = {}
     with ProcessPoolExecutor(args.workers) as pool:
-        for res in pool.map(export_session, [(s, by_session[s], args.traj_root, args.release_root) for s in sessions], chunksize=4):
+        jobs = [(s, by_session[s], args.traj_root, args.release_root) for s in sessions]
+        for res in pool.map(export_session, jobs, chunksize=4):
             errors.update(res)
     for o, r in zip(out_rows, rows):
         if r["clip_id"] in errors:

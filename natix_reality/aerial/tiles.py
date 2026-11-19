@@ -1,8 +1,9 @@
-"""Web-mercator tile maths and the on-disk tile cache shared by fetch_tiles.py and render_sat.py.
+"""Web-mercator tile maths and the on-disk tile cache shared by fetch.py and render.py.
 
-Cache layout: <root>/<source>/z<Z>_d<PARENT_DZ>/<px>_<py>.zip, one stored zip per z(Z-PARENT_DZ) parent tile holding the child tiles
-<x>_<y>.jpg (PARENT_DZ = 6: up to 64 x 64 tiles per zip, ~4,000 files for the whole dataset: the file count is what counts against
-the inode quota). A zero-byte entry means the source has no tile there (so it is not asked again). A parent zip is written once, atomically.
+Cache layout: <root>/<source>/z<Z>_d<PARENT_DZ>/<px>_<py>.zip, one stored zip per z(Z-PARENT_DZ) parent tile holding the
+child tiles <x>_<y>.jpg (PARENT_DZ = 6: up to 64 x 64 tiles per zip). Grouping the tiles keeps the file count low, which
+matters on file systems with an inode quota. A zero-byte entry means the source has no tile there, so it is not asked
+again. A parent zip is written atomically.
 """
 import math
 import os
@@ -24,7 +25,7 @@ def tile_xy(lon, lat, z):
 
 
 def window_tile_ids(lat, lon, z, half_m):
-    """Unique ids (y * 2^z + x) of the tiles touched by the axis-aligned window of half side half_m around each lat/lon."""
+    """Unique ids (y * 2^z + x) of the tiles touched by the axis-aligned window of half side half_m around lat/lon."""
     lat, lon = np.asarray(lat, float), np.asarray(lon, float)
     dlat = half_m / 111_320.0
     dlon = half_m / (111_320.0 * np.cos(np.radians(lat)))
@@ -48,15 +49,17 @@ def tile_centre_lonlat(x, y, z):
 
 
 def parent_of(x, y):
+    """Parent-tile coordinates of tile (x, y)."""
     return x >> PARENT_DZ, y >> PARENT_DZ
 
 
 def parent_zip(root, source, z, px, py):
+    """Path of the parent zip (px, py) of a source."""
     return Path(root) / source / f"z{z}_d{PARENT_DZ}" / f"{px}_{py}.zip"
 
 
 def write_parent(path, tiles):
-    """tiles: {(x, y): jpeg bytes or None (= no tile)} -> stored zip, atomically."""
+    """Write {(x, y): jpeg bytes or None (= no tile)} as a stored zip, atomically."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".tmp{os.getpid()}")
@@ -83,7 +86,7 @@ def parent_tiles(path):
 
 
 class TileCache:
-    """Reader of one source's cache."""
+    """Reader of one source's tile cache at zoom z."""
 
     def __init__(self, root, source, z):
         self.root, self.source, self.z = root, source, z

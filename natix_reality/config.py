@@ -30,7 +30,7 @@ class DepthCrossCheck:
     agree: tuple = (0.8, 1.25)               # depth/GPS scale ratio counted as agreement (depth scale is about +-10 %)
     clear: tuple = (1 / 1.5, 1.5)            # outside this the two scales clearly contradict each other
     min_frames: int = 5                      # a depth scale from fewer frames cannot contradict
-    max_rel_iqr: float = 0.25                # spread of the per-frame scales above which the depth scale counts as noisy
+    max_rel_iqr: float = 0.25                # per-frame scale spread (IQR / median) above this: noisy
 
 
 @dataclass(frozen=True)
@@ -48,7 +48,7 @@ class MapImages:
     resolution_m_per_px: float = 0.5
     horizon_s: float = 5.0                   # length of the path drawn on the map
     max_mean_deviation_m: float = 6.0        # a segment is skipped if the mean ...
-    max_max_deviation_m: float = 12.0        # ... or the maximum distance between estimated and map-matched path is larger
+    max_max_deviation_m: float = 12.0        # ... or the maximum distance to the map-matched path is above this
 
 
 @dataclass(frozen=True)

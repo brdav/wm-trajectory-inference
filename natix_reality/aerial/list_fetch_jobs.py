@@ -1,9 +1,10 @@
-#!/usr/bin/env python3
-"""
-list_fetch_jobs.py - the work list of run_fetch_tiles.sbatch: one line "<name> <region>|<region>|..." per fetch_tiles.py process
-(spaces in region names written as ~). Regions with at least one open source; the US states are split over --us-groups processes.
+"""The work list of slurm/aerial_fetch.sbatch: one line "<name> <region>|<region>|..." per fetch.py process.
 
-  python3 list_fetch_jobs.py --osm-data <osm_bev/data> [--regions Switzerland Austria] [--us-groups 3]
+Spaces in region names are written as ~. Only regions with at least one source are listed; the US states are split over
+--us-groups processes.
+
+  python3 -m natix_reality.aerial.list_fetch_jobs --osm-data <map data dir> [--regions Switzerland Austria]
+      [--us-groups 3]
 """
 import argparse
 import json
@@ -18,7 +19,7 @@ def main():
     ap.add_argument("--regions", nargs="*", help="only these (default: all)")
     ap.add_argument("--us-groups", type=int, default=3)
     a = ap.parse_args()
-    # _regions.json keys are "United States/Nevada"; the sample index (and sources.py) use the directory name "United States_Nevada"
+    # _regions.json keys are "United States/Nevada"; the map index (and sources.py) use "United States_Nevada"
     regs = a.regions or [k.replace("/", "_") for k in json.loads((Path(a.osm_data) / "_regions.json").read_text())]
     regs = [r for r in regs if sources_of(r)]
     us = [r for r in regs if r.startswith("United States_")]

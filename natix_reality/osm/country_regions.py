@@ -1,16 +1,8 @@
-"""Approximate geographic centroids of every non-US country/region this dataset spans (see
-natix_reality/osm/download_extracts.py's EUROPE_COUNTRIES/OTHER_REGIONS), used to order OSM-region
-candidates by proximity to a clip's own GPS fixes -- see natix_reality/osm/regions.py's
-`region_candidates`. Mirrors natix_reality/osm/us_regions.py's approach and rationale for US states,
-generalized to countries once the same folder-mislabeling pattern was confirmed dataset-wide, not
-just within the US: e.g. real clips filed under "Austria" whose GPS is actually in Germany,
-"Croatia" actually in Germany (near Munich), "Switzerland" actually in central Italy (~700km from
-the Swiss border -- too far to be a mere border mixup), "Poland" actually in Berlin, Germany.
+"""Approximate centroids (lat, lon) of the non-US countries and regions of the dataset.
 
-As with us_regions.py, precision doesn't matter much -- centroids only decide try-order among
-candidates that are each independently verified against the real road network before being
-accepted, and align_trajectory_to_roads's existing fallback-region mechanism tries every
-candidate with a downloaded extract, not just the nearest one.
+Used by natix_reality/osm/regions.py to order OSM region candidates by distance from a recording's GPS fixes.
+Precision is irrelevant: the centroids only set the order in which candidates are tried, and each candidate is
+verified against the road network.
 """
 
 COUNTRY_CENTROIDS = {

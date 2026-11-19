@@ -1,5 +1,5 @@
-"""Pure helpers of natix_reality/map_images/renderer.py. CPU only; pixel-exact regression of the renderer is a GPU-node job
-(see tests/compare_results.py for the pipeline equivalent)."""
+"""Pure helpers of the map renderer (natix_reality/map_images). CPU only; the pixel-exact check of the images is run on
+the cluster."""
 import pytest
 
 pytest.importorskip("shapely")
@@ -7,6 +7,7 @@ pytest.importorskip("cv2")
 import numpy as np
 
 from natix_reality.map_images import renderer as ob
+from natix_reality.map_images import tags
 
 
 def road(cls="residential", width=0, lanes=0, oneway=0):
@@ -41,3 +42,32 @@ def test_local_frame_puts_the_heading_up():
 def test_legend_is_an_rgb_image():
     img = ob.draw_legend(res=0.5)
     assert img.ndim == 3 and img.shape[2] == 3 and img.dtype == np.uint8
+
+
+def test_speed_limits_are_parsed_to_kmh():
+    assert tags.parse_speed_kmh("50") == 50.0
+    assert abs(tags.parse_speed_kmh("30 mph") - 48.28032) < 1e-3
+    assert tags.parse_speed_kmh("none") == 140.0
+    assert tags.parse_speed_kmh("CH:urban") == 50.0
+    assert tags.parse_speed_kmh("40;50") == 40.0
+    assert tags.parse_speed_kmh("unknown") == 0.0 and tags.parse_speed_kmh(None) == 0.0
+
+
+def test_node_classification_keeps_only_drawn_features():
+    assert tags.classify_node({"highway": "stop"}) == ("node", "stop", "")
+    assert tags.classify_node({"highway": "crossing", "crossing": "traffic_signals"}) == ("node", "crossing", "signals")
+    assert tags.classify_node({"traffic_calming": "hump"}) == ("node", "calming", "hump")
+    assert tags.classify_node({"traffic_calming": "island"}) is None
+    assert tags.classify_node({"traffic_sign": "DE:206"}) == ("node", "stop", "")
+    assert tags.classify_node({"highway": "street_lamp"}) is None
+
+
+def test_missing_lane_count_is_taken_from_a_touching_road_of_the_same_class():
+    import shapely
+
+    def way(coords, lanes):
+        return dict(g=shapely.LineString(coords), cls="primary", oneway=0, lanes=lanes, extra="")
+    a, b, c = way([(0, 0), (0, 50)], 2), way([(0, 50), (0, 100)], 0), way([(0, 100), (0, 150)], 0)
+    tags.infer_road_lanes([a, b, c])
+    assert (a["nl"], a["lsrc"]) == (2, "map")
+    assert (b["nl"], b["lsrc"]) == (2, "neighbour") and (c["nl"], c["lsrc"]) == (2, "neighbour")
