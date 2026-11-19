@@ -88,7 +88,7 @@ def _render_into(zp_part, recs):
             name = stem + _state["ext"]
             zf.writestr(name, _encode(img))
             index.append(dict(image=name, osm_image=rec["image"], sample_id=rec["sample_id"], sample_index=rec["sample_index"],
-                              clip_id=rec["clip_id"], lat=rec["lat"], lon=rec["lon"], heading_deg=rec["heading_deg"],
+                              recording=rec["recording"], lat=rec["lat"], lon=rec["lon"], heading_deg=rec["heading_deg"],
                               region=rec["region"], sources=names, missing=round(missing, 3)))
             srcs.update(names)
         zf.writestr("index.jsonl", "".join(json.dumps(x) + "\n" for x in index))
@@ -180,7 +180,7 @@ def main():
                     continue
                 n_all += 1
                 if int(hashlib.sha1(f"{folder}:{month}".encode()).hexdigest(), 16) % sn == si:
-                    bundles[(folder, month)].append({k: rec[k] for k in ("image", "sample_id", "sample_index", "clip_id", "lat", "lon",
+                    bundles[(folder, month)].append({k: rec[k] for k in ("image", "sample_id", "sample_index", "recording", "lat", "lon",
                                                                            "heading_deg", "region")})
     if a.limit:
         import random
