@@ -24,7 +24,7 @@ def session_cache_dir(out_dir):
 def compute_undistort_maps(width, height, fx, fy, cx, cy, k1=0.0, k2=0.0, k3=0.0, p1=0.0, p2=0.0, alpha=0.0):
     """Compute the undistortion remap tables for an image size and calibration.
 
-    alpha=0 crops to the largest all-valid-pixel rectangle, so no black border reaches the SLAM backend.
+    alpha=0 crops to the largest all-valid-pixel rectangle, so no black border reaches the odometry model.
     Returns (map1, map2, roi, new_intrinsics): roi=(x, y, w, h) is the crop, and new_intrinsics =
     {"fx", "fy", "cx", "cy", "width", "height"} already accounts for it.
     """

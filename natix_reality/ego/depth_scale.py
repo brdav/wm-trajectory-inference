@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Depth-based scale of the visual odometry, for recordings without a usable GPS scale (DA3Metric-Large).
 
-The visual odometry (VGGT-SLAM) works in an arbitrary unit. For every recording that the quality control
+The visual odometry works in an arbitrary unit. For every recording that the quality control
 (natix_reality.ego.quality) routed to `needs_metric_scale` (no usable GPS scale) or `needs_scale_check` (GPS scale to be
 cross-checked), this script
 
@@ -22,7 +22,7 @@ rerun, to which the scale belongs), the scale, the per-frame scales and their st
 work files into the result.npz of the recordings. Recordings that are integrated, scored or failed are skipped, so an
 interrupted run is simply restarted; the exit code is non-zero if all workers died.
 
-Run inside the container with the VGGT-SLAM and Depth-Anything-3 environment:
+Run inside the container:
     srun --environment=<env> python3 -m natix_reality.ego.depth_scale --num_gpus 4 --workers_per_gpu 2
 Needs the SLAM checkpoints in torch.hub's cache (as natix_reality.ego.batch) and the DA3Metric-Large weights (HF_HOME,
 or network access to download them).
@@ -212,7 +212,7 @@ def worker(gpu_id, cfg, job_q, res_q):
 
     # the default SLAM settings of the batch run
     params = SlamParams()
-    backend = pipeline.build_backend(params, "cuda")
+    model = pipeline.load_model(params, "cuda")
     metric_model = DepthAnything3.from_pretrained(cfg["metric_checkpoint"]).to("cuda")
 
     while True:
@@ -237,7 +237,7 @@ def worker(gpu_id, cfg, job_q, res_q):
                 raise RuntimeError(f"undistortion failed: {rec.get('undistort_warning')}")
 
             pipeline.run_video(
-                params, backend, rec["image_folder"], str(work_dir / "result.npz"), str(video), cfg["fps"],
+                params, model, rec["image_folder"], str(work_dir / "result.npz"), str(video), cfg["fps"],
                 fixed_intrinsics=rec["fixed_intrinsics_str"], undistort_maps_path=rec["undistort_maps_path"],
                 dense_log=True)
 

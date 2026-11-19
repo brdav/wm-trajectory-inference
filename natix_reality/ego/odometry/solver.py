@@ -1,16 +1,14 @@
-"""SLAM solver: runs the backend on a submap, finds loop closures and builds the SL(4) pose graph."""
+"""SLAM solver: runs the model on a submap, finds loop closures and builds the SL(4) pose graph."""
 import time
 
 import numpy as np
 import torch
 from termcolor import colored
-from vggt.utils.geometry import closed_form_inverse_se3, unproject_depth_map_to_point_map
 
 from natix_reality.ego.odometry import da3_ray_pose_patch
 from natix_reality.ego.odometry.frame_overlap import FrameTracker
-from natix_reality.ego.odometry.geometry import Accumulator
+from natix_reality.ego.odometry.geometry import Accumulator, invert_se3, unproject_depth_maps
 from natix_reality.ego.odometry.graph import PoseGraph
-from natix_reality.ego.odometry.intrinsics_lock import IntrinsicsLock
 from natix_reality.ego.odometry.loop_closure import ImageRetrieval
 from natix_reality.ego.odometry.map import GraphMap
 from natix_reality.ego.odometry.scale_solver import estimate_scale_pairwise
@@ -26,12 +24,13 @@ class Solver:
     def __init__(self,
                  init_conf_threshold: float,  # percentage of lowest-confidence points to filter out
                  lc_thres: float = 0.80,
+                 lc_min_match_score: float = 0.95,
                  overlapping_window_size: int = 1,
-                 fixed_intrinsics: np.ndarray = None,
-                 fixed_intrinsics_size: tuple = None):
+                 known_intrinsics: tuple = None):
+        """known_intrinsics: (K in pixels, calibration size (width, height)) when the calibration is known."""
         self.init_conf_threshold = init_conf_threshold
         self.overlapping_window_size = overlapping_window_size
-        self.intrinsics_lock = IntrinsicsLock(fixed_intrinsics, fixed_intrinsics_size)
+        self.known_intrinsics = known_intrinsics
 
         self.flow_tracker = FrameTracker()
         self.map = GraphMap()
@@ -48,8 +47,9 @@ class Solver:
         self._next_submap_id = 0
 
         self.lc_thres = lc_thres
+        self.lc_min_match_score = lc_min_match_score
 
-        self.backend_timer = Accumulator()
+        self.model_timer = Accumulator()
         self.loop_closure_timer = Accumulator()
 
     def add_edge(self, submap_id_curr, frame_id_curr, submap_id_prev=None, frame_id_prev=None,
@@ -155,8 +155,8 @@ class Solver:
         the submap of its loop closure, if one was kept.
 
         pred_dict holds numpy arrays: "extrinsic" (S, 3, 4), "intrinsic" (S, 3, 3), "depth" (S, H, W, 1),
-        "depth_conf" (S, H, W), "images" (S, 3, H, W), "detected_loops", and "_submap", the Submap the
-        prediction belongs to.
+        "depth_conf" (S, H, W), "images" (S, 3, H, W), "loop" (the LoopMatch of a kept loop closure, or None), and
+        "_submap", the Submap the prediction belongs to.
         """
         # With shared intrinsics every run_predictions runs before any add_points, so the working submap is
         # taken from the prediction instead of from the last run_predictions.
@@ -165,15 +165,15 @@ class Solver:
         extrinsics_cam = pred_dict["extrinsic"]  # (S, 3, 4)
         intrinsics_cam = pred_dict["intrinsic"]  # (S, 3, 3)
 
-        detected_loops = pred_dict["detected_loops"]
+        loop = pred_dict["loop"]
 
         depth_map = pred_dict["depth"]  # (S, H, W, 1)
         conf = pred_dict["depth_conf"]  # (S, H, W)
 
-        world_points = unproject_depth_map_to_point_map(depth_map, extrinsics_cam, intrinsics_cam)
+        world_points = unproject_depth_maps(depth_map, extrinsics_cam, intrinsics_cam)
 
         colors = (images.transpose(0, 2, 3, 1) * 255).astype(np.uint8)  # (S, H, W, 3)
-        cam_to_world = closed_form_inverse_se3(extrinsics_cam)  # (S, 4, 4)
+        cam_to_world = invert_se3(extrinsics_cam)  # (S, 4, 4)
 
         K_4x4 = np.tile(np.eye(4), (cam_to_world.shape[0], 1, 1))
         K_4x4[:, :3, :3] = intrinsics_cam
@@ -195,18 +195,17 @@ class Solver:
                       overlap=self.overlapping_window_size)
 
         # a loop closure becomes a 2-frame submap, connected to the query submap and to the detected one
-        for loop in detected_loops:
+        if loop is not None:
             assert loop.query_submap_id == self.current_working_submap.get_id()
 
-            cam_to_world_lc = closed_form_inverse_se3(pred_dict["extrinsic_lc"])
+            cam_to_world_lc = invert_se3(pred_dict["extrinsic_lc"])
             K_4x4_lc = np.tile(np.eye(4), (2, 1, 1))
             K_4x4_lc[:, :3, :3] = pred_dict["intrinsic_lc"]
             world_to_cam_lc = np.linalg.inv(cam_to_world_lc)
             depth_map_lc = pred_dict["depth_lc"]  # (2, H, W, 1)
             conf_lc = pred_dict["depth_conf_lc"]  # (2, H, W)
 
-            world_points_lc = unproject_depth_map_to_point_map(
-                depth_map_lc, pred_dict["extrinsic_lc"], pred_dict["intrinsic_lc"])
+            world_points_lc = unproject_depth_maps(depth_map_lc, pred_dict["extrinsic_lc"], pred_dict["intrinsic_lc"])
 
             lc_submap_num = (self.map.get_largest_key()
                              + self.map.get_latest_submap().get_last_non_loop_frame_index() + 1)
@@ -226,23 +225,22 @@ class Solver:
             self.add_edge(lc_submap_num, 0, loop.query_submap_id, loop.query_submap_frame, is_loop_closure=False)
             self.add_edge(loop.detected_submap_id, loop.detected_submap_frame, lc_submap_num, 1, is_loop_closure=True)
 
-    def run_predictions(self, image_names, backend, max_loops, frame_cache=None):
-        """Run the backend on the keyframes of one submap, look for a loop closure and return the predictions.
+    def run_predictions(self, image_names, model, frame_cache=None):
+        """Run the model on the keyframes of one submap, look for a loop closure and return the predictions.
 
-        Returns the backend output as numpy arrays (batch dimension removed), plus "_submap" (the new Submap),
-        "detected_loops" and, for a kept loop closure, the "*_lc" arrays of its frame pair. Call add_points with
-        the result to put it into the map.
+        Returns the model output as numpy arrays (batch dimension removed), plus "_submap" (the new Submap),
+        "loop" (the LoopMatch of a kept loop closure, or None) and, for a kept loop closure, the "*_lc" arrays of
+        its frame pair. Call add_points with the result to put it into the map.
         """
         device = "cuda" if torch.cuda.is_available() else "cpu"
-        known_intrinsics = self.intrinsics_lock.get_backend_lock()
         t1 = time.time()
-        with self.backend_timer:
-            predictions = backend.infer_submap(
-                image_names, device, known_intrinsics=known_intrinsics, frame_cache=frame_cache)
+        with self.model_timer:
+            predictions = model.infer_submap(
+                image_names, device, known_intrinsics=self.known_intrinsics, frame_cache=frame_cache)
         # "images" keeps its leading batch dimension of 1 until the numpy conversion below (torch's squeeze
         # tolerates a different size, numpy's does not)
         images = predictions["images"].squeeze(0)
-        print(f"Loaded, preprocessed, and ran backend inference on {len(image_names)} images in "
+        print(f"Loaded, preprocessed, and ran model inference on {len(image_names)} images in "
               f"{time.time() - t1:.2f} seconds")
         print(f"Preprocessed images shape: {images.shape}")
 
@@ -263,35 +261,31 @@ class Solver:
 
         predictions_lc = None
         with self.loop_closure_timer:
-            detected_loops = self.image_retrieval.find_loop_closures(
-                self.retrieval_map, new_submap, max_loop_closures=max_loops, max_similarity_thres=self.lc_thres)
-        loop_closure_frame_names = []
-        if len(detected_loops) > 0:
-            print(colored("detected_loops", "yellow"), detected_loops)
-            retrieved_frames = self.retrieval_map.get_frames_from_loops(detected_loops)
-            retrieved_submap = self.retrieval_map.get_submap(detected_loops[0].detected_submap_id)
-            loop_closure_frame_names = [
-                new_submap.get_img_names_at_index(detected_loops[0].query_submap_frame),
-                retrieved_submap.get_img_names_at_index(detected_loops[0].detected_submap_frame),
+            loop = self.image_retrieval.find_loop_closure(
+                self.retrieval_map, new_submap, max_similarity_thres=self.lc_thres)
+        loop_frame_names = []
+        if loop is not None:
+            print(colored("detected loop closure", "yellow"), loop)
+            retrieved_submap = self.retrieval_map.get_submap(loop.detected_submap_id)
+            loop_frame_names = [
+                new_submap.get_img_names_at_index(loop.query_submap_frame),
+                retrieved_submap.get_img_names_at_index(loop.detected_submap_frame),
             ]
             with torch.no_grad():
-                predictions_lc = backend.infer_loop_closure_pair(
-                    query_frame=new_submap.get_frame_at_index(detected_loops[0].query_submap_frame),
-                    query_frame_path=loop_closure_frame_names[0],
-                    retrieved_frame=retrieved_frames[0],
-                    retrieved_frame_path=loop_closure_frame_names[1],
+                predictions_lc = model.infer_loop_closure_pair(
+                    query_frame_path=loop_frame_names[0],
+                    retrieved_frame_path=loop_frame_names[1],
                     device=device,
-                    known_intrinsics=known_intrinsics,
+                    known_intrinsics=self.known_intrinsics,
                 )
 
-        predictions["detected_loops"] = detected_loops
+        predictions["loop"] = loop
 
         if predictions_lc is not None:
-            match_score = predictions_lc["match_score"]
-            if match_score < 0.95:
+            if predictions_lc["match_score"] < self.lc_min_match_score:
                 print(colored("Loop closure match score too low, skipping loop closure", "red"))
                 predictions_lc = None
-                predictions["detected_loops"] = []
+                predictions["loop"] = None
                 # the pair's forward pass was captured for the joint refit; drop it with the loop closure
                 da3_ray_pose_patch.discard_last_capture()
             else:
@@ -300,26 +294,14 @@ class Solver:
                 predictions["intrinsic_lc"] = predictions_lc["intrinsic_lc"]
                 predictions["depth_lc"] = predictions_lc["depth_lc"]
                 predictions["depth_conf_lc"] = predictions_lc["depth_conf_lc"]
-                predictions["intrinsic_lc_locked_internally"] = predictions_lc["intrinsic_lc_locked_internally"]
 
         for key in predictions.keys():
-            if isinstance(predictions[key], torch.Tensor) and key != "target_tokens":
+            if isinstance(predictions[key], torch.Tensor):
                 predictions[key] = predictions[key].float().cpu().numpy().squeeze(0)  # drop the batch dimension
 
         if predictions_lc is not None:
             predictions["frames_lc"] = predictions_lc["frames_lc"][0:2, ...]
-            predictions["frames_lc_names"] = loop_closure_frame_names
-
-        if self.intrinsics_lock.is_active:
-            # A backend that locked K internally already returns a consistent K and R; otherwise K is
-            # overridden after the fact.
-            if not predictions.get("intrinsics_locked_internally", False):
-                predictions["intrinsic"] = self.intrinsics_lock.apply(
-                    predictions["intrinsic"], actual_hw=predictions["depth"].shape[1:3])
-
-            if "intrinsic_lc" in predictions and not predictions.get("intrinsic_lc_locked_internally", False):
-                predictions["intrinsic_lc"] = self.intrinsics_lock.apply(
-                    predictions["intrinsic_lc"], actual_hw=predictions["depth_lc"].shape[1:3])
+            predictions["frames_lc_names"] = loop_frame_names
 
         # Reserve the ids of this submap's frames and, for a loop closure, of its 2 frames, for when add_points
         # runs (see _next_submap_id).

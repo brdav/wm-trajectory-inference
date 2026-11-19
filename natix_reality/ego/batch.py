@@ -22,7 +22,7 @@ Architecture:
 Camera intrinsics: a recording with a valid sibling FIXED_METADATA.json (natix_reality/ego/frames.py) is
 undistorted in memory by the odometry pipeline and the rectified intrinsics are fixed in the SLAM.
 Otherwise the raw frames are used and the SLAM self-calibrates one shared intrinsics set per recording.
-use_ray_pose, overlapping_window_size and ref_view_strategy keep the SlamParams defaults.
+overlapping_window_size and ref_view_strategy keep the SlamParams defaults.
 
 Every outcome (ok, failed, worker died, extraction failed) is appended as one JSON row to the run log.
 """
@@ -165,7 +165,7 @@ def gpu_worker(gpu_id, run_cfg, job_queue, result_queue, keep_frames, gps_fusion
     from natix_reality.ego.odometry import pipeline
     torch.set_num_threads(cpu_threads)
 
-    backend = pipeline.build_backend(run_cfg["params"], "cuda")
+    model = pipeline.load_model(run_cfg["params"], "cuda")
 
     while True:
         t_wait = time.time()
@@ -190,7 +190,7 @@ def gpu_worker(gpu_id, run_cfg, job_queue, result_queue, keep_frames, gps_fusion
 
             gps_csv, region_pbf, fallback_pbfs = _gps_inputs(job, gps_fusion)
             gps_fusion_info = pipeline.run_video(
-                run_cfg["params"], backend, job["image_folder"], str(out_dir / "result.npz"), str(video_path),
+                run_cfg["params"], model, job["image_folder"], str(out_dir / "result.npz"), str(video_path),
                 run_cfg["extraction_fps"], fixed_intrinsics=job["fixed_intrinsics_str"],
                 shared_intrinsics=job["fixed_intrinsics_str"] is None,
                 undistort_maps_path=job.get("undistort_maps_path"), dense_log=run_cfg["dense_log"],
@@ -431,12 +431,10 @@ def build_arg_parser():
     p.add_argument("--force", action="store_true", help="Reprocess recordings even if they are already done")
     p.add_argument("--dense_log", action="store_true",
                    help="Also write the dense point cloud (result_points.pcd) per recording (large; for debugging)")
-    # SLAM settings (SlamParams); use_ray_pose, overlapping_window_size and ref_view_strategy are not flags
+    # SLAM settings (SlamParams); overlapping_window_size and ref_view_strategy are not flags
     d = SlamParams()
-    p.add_argument("--model_backend", default=d.model_backend, choices=["vggt", "da3"])
     p.add_argument("--da3_checkpoint", default=d.da3_checkpoint)
     p.add_argument("--submap_size", type=int, default=d.submap_size)
-    p.add_argument("--max_loops", type=int, default=d.max_loops)
     p.add_argument("--min_disparity", type=float, default=d.min_disparity)
     p.add_argument("--conf_threshold", type=float, default=d.conf_threshold)
     p.add_argument("--lc_thres", type=float, default=d.lc_thres)
@@ -455,9 +453,8 @@ def main():
                                        args.limit, args.force, osm_extracts_dir, args.segment_manifest)
     run_cfg = dict(
         params=SlamParams(
-            model_backend=args.model_backend, da3_checkpoint=args.da3_checkpoint, submap_size=args.submap_size,
-            max_loops=args.max_loops, min_disparity=args.min_disparity, conf_threshold=args.conf_threshold,
-            lc_thres=args.lc_thres),
+            da3_checkpoint=args.da3_checkpoint, submap_size=args.submap_size, min_disparity=args.min_disparity,
+            conf_threshold=args.conf_threshold, lc_thres=args.lc_thres),
         extraction_fps=args.fps, gps_max_dt=args.gps_max_dt, dense_log=args.dense_log,
     )
     BatchRun(args, recordings, run_cfg, Path(args.out_root)).run()

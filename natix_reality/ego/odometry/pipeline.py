@@ -1,7 +1,7 @@
 """Visual odometry of one recording: keyframe selection, submap SLAM and, optionally, GPS fusion.
 
 natix_reality/ego/batch.py and natix_reality/ego/depth_scale.py load the model once per GPU process
-(`build_backend`) and call `run_video` for every recording.
+(`load_model`) and call `run_video` for every recording.
 """
 import glob
 import os
@@ -11,37 +11,39 @@ import time
 import traceback
 
 import cv2
-import torch
+import numpy as np
 from tqdm.auto import tqdm
 
 from natix_reality.ego import results
 from natix_reality.ego.gps_osm.fusion import run_gps_fusion
+from natix_reality.ego.odometry.da3_model import DA3Model
 from natix_reality.ego.odometry.geometry import Accumulator, sort_images_by_number
-from natix_reality.ego.odometry.intrinsics_lock import parse_fixed_intrinsics
 from natix_reality.ego.odometry.map import GraphMap
-from natix_reality.ego.odometry.model_backends import DA3Backend, VGGTBackend
 from natix_reality.ego.odometry.solver import Solver
 from natix_reality.ego.undistort import load_undistort_maps, undistort_frame
 
 
-def build_backend(params, device):
-    """Load the feed-forward geometry model (params.model_backend) once, to reuse it across recordings."""
-    print(f"Initializing and loading {params.model_backend} model...")
-    if params.model_backend == "vggt":
-        from vggt.models.vggt import VGGT
+def parse_fixed_intrinsics(spec):
+    """Parse "fx,fy,cx,cy,width,height" into (zero-skew K (3, 3), (width, height)), the resolution K was
+    calibrated for; None for None."""
+    if spec is None:
+        return None
+    parts = [float(x) for x in spec.split(",")]
+    if len(parts) != 6:
+        raise ValueError('fixed intrinsics expect 6 comma-separated values "fx,fy,cx,cy,width,height"')
+    fx, fy, cx, cy, width, height = parts
+    return np.array([[fx, 0.0, cx], [0.0, fy, cy], [0.0, 0.0, 1.0]]), (width, height)
 
-        model = VGGT()
-        model.load_state_dict(torch.hub.load_state_dict_from_url(
-            "https://huggingface.co/facebook/VGGT-1B/resolve/main/model.pt"))
-        model.eval()
-        model = model.to(torch.bfloat16).to(device)
-        return VGGTBackend(model)
+
+def load_model(params, device):
+    """Load Depth Anything 3 once, to reuse it across recordings."""
     from depth_anything_3.api import DepthAnything3
 
+    print("Loading Depth Anything 3...")
     model = DepthAnything3.from_pretrained(params.da3_checkpoint)
     model.eval()
     model = model.to(device=device)
-    return DA3Backend(model, use_ray_pose=params.use_ray_pose, ref_view_strategy=params.ref_view_strategy)
+    return DA3Model(model, ref_view_strategy=params.ref_view_strategy)
 
 
 def _produce_submap_batches(out_queue, solver, image_names, params, undistort_maps):
@@ -57,7 +59,7 @@ def _produce_submap_batches(out_queue, solver, image_names, params, undistort_ma
     image_count = 0
     keyframe_time = Accumulator()
     count = 0
-    # image_name -> decoded RGB array, so the backend does not read and decode the frame again
+    # image_name -> decoded RGB array, so the model does not read and decode the frame again
     # (cv2 reads BGR, DA3's array input is RGB)
     frame_cache = {}
     try:
@@ -85,33 +87,25 @@ def _produce_submap_batches(out_queue, solver, image_names, params, undistort_ma
         out_queue.put(("error", traceback.format_exc()))
 
 
-def run_slam(params, backend, image_folder, fixed_intrinsics=None, shared_intrinsics=False, undistort_maps_path=None):
+def run_slam(params, model, image_folder, fixed_intrinsics=None, shared_intrinsics=False, undistort_maps_path=None):
     """SLAM over the extracted frames of one recording in `image_folder`. Returns the Solver holding the map
     and the pose graph.
 
     fixed_intrinsics: "fx,fy,cx,cy,width,height", the known calibration, used for every frame.
     shared_intrinsics: K unknown but constant over the recording: one K is refit jointly over all submaps
-        (DA3 ray pose only). Mutually exclusive with fixed_intrinsics.
+        (the joint refit of da3_ray_pose_patch). Mutually exclusive with fixed_intrinsics.
     undistort_maps_path: .npz of remap tables; `image_folder` then holds the raw frames and only the selected
         keyframes are undistorted, in memory (fixed_intrinsics must describe the rectified geometry)."""
     if fixed_intrinsics is not None and shared_intrinsics:
         raise ValueError("fixed_intrinsics and shared_intrinsics are mutually exclusive")
-    # shared intrinsics only exist as the two-phase joint K+R refit of da3_ray_pose_patch
-    if shared_intrinsics and not (params.model_backend == "da3" and params.use_ray_pose):
-        raise ValueError("shared_intrinsics requires model_backend da3 with use_ray_pose "
-                         "(the only path with a joint two-phase K+R refit, see da3_ray_pose_patch.py)")
-    # VGGTBackend reads frames from disk by path and never sees the undistorted in-memory frames
-    if undistort_maps_path is not None and params.model_backend != "da3":
-        raise ValueError("undistort_maps_path requires model_backend da3 (VGGTBackend would silently "
-                         "read the still-distorted frame from disk)")
 
-    fixed_K, fixed_K_size = parse_fixed_intrinsics(fixed_intrinsics)
+    known_intrinsics = parse_fixed_intrinsics(fixed_intrinsics)
     solver = Solver(
         init_conf_threshold=params.conf_threshold,
         lc_thres=params.lc_thres,
+        lc_min_match_score=params.lc_min_match_score,
         overlapping_window_size=params.overlapping_window_size,
-        fixed_intrinsics=fixed_K,
-        fixed_intrinsics_size=fixed_K_size,
+        known_intrinsics=known_intrinsics,
     )
 
     if shared_intrinsics:
@@ -128,11 +122,11 @@ def run_slam(params, backend, image_folder, fixed_intrinsics=None, shared_intrin
     undistort_maps = None
     if undistort_maps_path is not None:
         undistort_maps = load_undistort_maps(undistort_maps_path)
-        # the backend re-reads loop-closure frames by path and must rectify them too
-        backend.set_undistort_maps(*undistort_maps)
+        # the model re-reads loop-closure frames by path and must rectify them too
+        model.set_undistort_maps(*undistort_maps)
 
     total_time_start = time.time()
-    backend_time = Accumulator()
+    optimization_time = Accumulator()
     staged_predictions = []  # shared intrinsics only: submaps run through DA3 but not yet added to the map
 
     batch_queue = queue.Queue(maxsize=2)
@@ -152,7 +146,7 @@ def run_slam(params, backend, image_folder, fixed_intrinsics=None, shared_intrin
 
         print(image_names_subset)
         t1 = time.time()
-        predictions = solver.run_predictions(image_names_subset, backend, params.max_loops, frame_cache=frame_cache)
+        predictions = solver.run_predictions(image_names_subset, model, frame_cache=frame_cache)
         print("Solver total time", time.time() - t1)
         print(count, "submaps processed")
 
@@ -163,7 +157,7 @@ def run_slam(params, backend, image_folder, fixed_intrinsics=None, shared_intrin
             solver.retrieval_map.add_submap(predictions["_submap"])
         else:
             solver.add_points(predictions)
-            with backend_time:
+            with optimization_time:
                 solver.graph.optimize()
 
     producer_thread.join()
@@ -182,17 +176,17 @@ def run_slam(params, backend, image_folder, fixed_intrinsics=None, shared_intrin
 
         for predictions in staged_predictions:
             solver.add_points(predictions)
-            with backend_time:
+            with optimization_time:
                 solver.graph.optimize()
 
     total_time = time.time() - total_time_start
     print(image_count, "frames processed")
     print("Total time:", total_time)
-    print(f"Total time for backend model calls: {solver.backend_timer.total_time:.4f}s")
-    print("Average backend model time per frame:", solver.backend_timer.total_time / image_count)
+    print(f"Total time for model calls: {solver.model_timer.total_time:.4f}s")
+    print("Average model time per frame:", solver.model_timer.total_time / image_count)
     print("Average loop closure time per frame:", solver.loop_closure_timer.total_time / image_count)
     print("Average keyframe selection time per frame:", keyframe_time.total_time / image_count)
-    print("Average backend time per frame:", backend_time.total_time / image_count)
+    print("Average pose-graph optimization time per frame:", optimization_time.total_time / image_count)
     print("Average total time per frame:", total_time / image_count)
     print("Average FPS:", image_count / total_time)
     print("Total number of submaps in map", solver.map.get_num_submaps())
@@ -200,7 +194,7 @@ def run_slam(params, backend, image_folder, fixed_intrinsics=None, shared_intrin
     return solver
 
 
-def run_video(params, backend, image_folder, log_path, video, extraction_fps, fixed_intrinsics=None,
+def run_video(params, model, image_folder, log_path, video, extraction_fps, fixed_intrinsics=None,
               shared_intrinsics=False, undistort_maps_path=None, dense_log=False, gps_csv=None,
               osm_region_pbf_path=None, osm_fallback_region_pbf_paths=None, gps_max_dt=0.5):
     """Process one recording: run_slam on its frames, save the trajectory to `log_path` (result.npz) and, with
@@ -212,7 +206,7 @@ def run_video(params, backend, image_folder, log_path, video, extraction_fps, fi
     video: source video path stored in result.npz. extraction_fps: fps the frames were extracted at (aligns
     keyframes to GPS fixes by elapsed time). dense_log: also write the point cloud next to `log_path`.
     The other arguments are described at run_slam and natix_reality.ego.gps_osm.fusion.run_gps_fusion."""
-    solver = run_slam(params, backend, image_folder, fixed_intrinsics, shared_intrinsics, undistort_maps_path)
+    solver = run_slam(params, model, image_folder, fixed_intrinsics, shared_intrinsics, undistort_maps_path)
 
     frame_ids, rotations, translations = solver.map.get_all_poses_and_frame_ids(solver.graph)
     results.save_result_npz(log_path, frame_ids, rotations, translations, extraction_fps, video)

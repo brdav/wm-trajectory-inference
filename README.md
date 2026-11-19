@@ -19,8 +19,8 @@ segment and a `source_video_path` column.
 ## Setup
 
 **Container.** The GPU steps run in a container built from the [Dockerfile](Dockerfile): the NVIDIA PyTorch image plus
-the dependencies of `pyproject.toml`, OpenCV built with CUDA (GPU optical flow for the keyframe selection), `osmium` and the
-`map_matching_2` binary. The image holds no code; the job scripts import the package from the checkout (`PYTHONPATH`).
+the dependencies of `pyproject.toml`, `osmium` and the `map_matching_2` binary. The image holds no code; the job scripts
+import the package from the checkout (`PYTHONPATH`).
 
 ```
 podman build -t vggtslam_image .
@@ -30,11 +30,11 @@ enroot import -o vggtslam_image.sqsh podman://vggtslam_image
 On Clariden the image is registered as the Pyxis environment `vggtslam_env_ext`; the job scripts take another one from
 `EDF_ENV`.
 
-**Without the container.** `pip install -e ".[slam,torch,opencv]"` installs the package and its Python dependencies (the
-forks of VGGT and SALAD are pinned to a commit). The system tools `ffmpeg`, `osmium-tool` and the
+**Without the container.** `pip install -e ".[slam,torch]"` installs the package and its Python dependencies (the SALAD
+fork is pinned to a commit). The system tools `ffmpeg`, `osmium-tool` and the
 [`map_matching_2`](https://github.com/addy90/map-matching-2) binary must be on the `PATH`, and `torch` must match your CUDA.
 On aarch64, install Depth Anything 3 as the Dockerfile does (`pip install --no-deps depth-anything-3==0.1.1` plus an empty
-`pycolmap` module). The extras: `slam` (visual odometry), `torch`, `opencv`, `dev` (pytest, ruff).
+`pycolmap` module). The extras: `slam` (visual odometry), `torch`, `dev` (pytest, ruff).
 
 **Model weights.** `python -m natix_reality.weights` downloads, with checksums, the SALAD checkpoint and the DINOv2
 repository (pinned commit) and weights into `$TORCH_HOME`, and the Depth Anything 3 models into `$HF_HOME`. Run it once
@@ -66,7 +66,7 @@ folder and a small manifest (see `slurm/ego_trajectory.sbatch`).
 
 1. **Visual odometry** (`ego.batch`): frames at 10 fps are undistorted with the calibration of the recording, keyframes are
    chosen by optical-flow disparity, Depth Anything 3 predicts poses and depth for overlapping submaps of 16 keyframes, and
-   a pose graph chains them (`ego.odometry`). The trajectory has the correct shape but an arbitrary scale.
+   a pose graph chains them, with loop closures from image retrieval (`ego.odometry`). The trajectory has the correct shape but an arbitrary scale.
 2. **Scale and placement from GPS and OSM** (`ego.gps_osm`): a similarity fit to the GPS fixes gives the scale, the GPS track
    is map-matched to the OSM road network, and the trajectory is aligned to the matched route.
 3. **Quality control** (`ego.quality`): routes every recording to its scale source (GPS, depth cross-check, depth) or marks it

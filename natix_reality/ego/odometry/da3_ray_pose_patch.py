@@ -78,7 +78,7 @@ def discard_last_capture():
 def joint_refit(staged_predictions):
     """Refit K and R of all staged predictions against one consensus K, in place; returns that (3, 3) K.
 
-    Call after every submap (and loop-closure pair) went through the backend with capture enabled and no lock.
+    Call after every submap (and loop-closure pair) went through the model with capture enabled and no lock.
     `staged_predictions` are the dicts of Solver.run_predictions (numpy). The consensus K is the median of the
     free per-frame estimates of the regular submaps (the noisier 2-view loop-closure estimates are excluded).
     Every frame's rotation, loop-closure frames included, is then refit against it from the captured ray-pose

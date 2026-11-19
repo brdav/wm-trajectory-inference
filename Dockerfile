@@ -14,69 +14,22 @@ ENV DEBIAN_FRONTEND=noninteractive \
     UV_BREAK_SYSTEM_PACKAGES=1
 
 # ffmpeg: frame extraction. osmium-tool: the `osmium` CLI that prepares the OSM extracts for the map images.
-# cmake, make, g++, python3-dev: build OpenCV and map-matching-2 below. git, wget: fetch their sources.
-# libgl1 and the X libraries: runtime dependencies of OpenCV.
+# cmake, make, g++, python3-dev: build map-matching-2 below. git, wget: fetch its sources.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git wget ffmpeg osmium-tool \
-        libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 \
         cmake make g++ python3-dev python-is-python3 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 
-# Python dependencies, read from pyproject.toml (extra "slam"). torch comes from the base image and OpenCV is built
-# below, so the extras "torch" and "opencv" are not installed. Depth Anything 3 is installed without its dependencies
+# Python dependencies, read from pyproject.toml (extra "slam"). torch comes from the base image, so the extra "torch"
+# is not installed. Depth Anything 3 is installed without its dependencies
 # because it requires pycolmap, which has no aarch64 wheel; depth_anything_3 imports pycolmap at load time but the
 # COLMAP export is never used, so an empty placeholder module is enough.
 COPY pyproject.toml /tmp/pyproject.toml
 RUN uv pip install --system --no-cache -r /tmp/pyproject.toml --extra slam \
     && uv pip install --system --no-cache --no-deps depth-anything-3==0.1.1 \
     && python -c "import pathlib, site; m = pathlib.Path(site.getsitepackages()[0]) / 'pycolmap'; m.mkdir(exist_ok=True); (m / '__init__.py').write_text('# placeholder, see Dockerfile\\n')"
-
-# OpenCV with CUDA, so that the keyframe selection of the visual odometry runs its optical flow on the GPU (the pip
-# wheels are CPU-only). It is built after the pip install above on purpose: some dependencies pull in the opencv-python
-# wheel, and the build overwrites its files. The source tree is removed afterwards.
-ARG OPENCV_REF=4.10.0
-RUN git clone --depth 1 --branch ${OPENCV_REF} https://github.com/opencv/opencv.git /opt/opencv-src \
-    && git clone --depth 1 --branch ${OPENCV_REF} https://github.com/opencv/opencv_contrib.git /opt/opencv_contrib-src \
-    && cd /opt/opencv-src \
-    # Default (Unix Makefiles) generator, not -GNinja: ninja isn't pip-installed until the
-    # map-matching-2 build below, and apt's cmake here is already new enough for OpenCV (unlike
-    # map-matching-2, which specifically needs cmake>=4.2).
-    && cmake \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DOPENCV_EXTRA_MODULES_PATH=/opt/opencv_contrib-src/modules \
-        -DWITH_CUDA=ON \
-        -DCUDA_ARCH_BIN=9.0 \
-        -DCUDA_ARCH_PTX=9.0 \
-        -DENABLE_FAST_MATH=ON \
-        -DCUDA_FAST_MATH=ON \
-        -DWITH_CUBLAS=ON \
-        -DWITH_CUDNN=OFF \
-        -DOPENCV_DNN_CUDA=OFF \
-        -DBUILD_opencv_cudaoptflow=ON \
-        -DBUILD_opencv_cudaimgproc=ON \
-        -DBUILD_opencv_cudaarithm=ON \
-        -DBUILD_opencv_cudawarping=ON \
-        -DBUILD_opencv_cudafilters=ON \
-        -DBUILD_opencv_python3=ON \
-        -DBUILD_opencv_python2=OFF \
-        -DPYTHON3_EXECUTABLE=$(which python3) \
-        -DPYTHON3_PACKAGES_PATH=$(python3 -c "import site; print(site.getsitepackages()[0])") \
-        -DOPENCV_ENABLE_NONFREE=OFF \
-        -DWITH_GTK=OFF \
-        -DWITH_QT=OFF \
-        -DBUILD_JAVA=OFF \
-        -DBUILD_TESTS=OFF \
-        -DBUILD_PERF_TESTS=OFF \
-        -DBUILD_EXAMPLES=OFF \
-        -DBUILD_DOCS=OFF \
-        -DBUILD_opencv_apps=OFF \
-        -DINSTALL_PYTHON_EXAMPLES=OFF \
-        -B build \
-    && cmake --build build --parallel "$(nproc)" --target install \
-    && ldconfig \
-    && cd / && rm -rf /opt/opencv-src /opt/opencv_contrib-src
 
 # map-matching-2 (https://github.com/addy90/map-matching-2) snaps a GPS track onto the OSM road network; it has no
 # Python bindings, natix_reality/ego/gps_osm/map_match.py calls the `map_matching_2` binary. Its CMake needs >= 4.2 and
