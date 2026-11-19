@@ -81,7 +81,9 @@ RUN git clone --depth 1 --branch ${OPENCV_REF} https://github.com/opencv/opencv.
 # map-matching-2 (https://github.com/addy90/map-matching-2) snaps a GPS track onto the OSM road network; it has no
 # Python bindings, natix_reality/ego/gps_osm/map_match.py calls the `map_matching_2` binary. Its CMake needs >= 4.2 and
 # C++20 `std::format` (GCC 13+; the base image has 11), so a throwaway Miniforge supplies the compiler for this build.
-# The binary only links against libc and libm; the build tree is removed afterwards.
+# The binary only links against libc and libm; the build tree is removed afterwards. Its Boost build starts one job
+# per core, which fails with "Too many open files" on machines with hundreds of cores, so the job count is set.
+ARG BUILD_JOBS=64
 RUN pip install --no-cache-dir "cmake>=4.2" ninja \
     && wget -q https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-aarch64.sh -O /tmp/miniforge.sh \
     && bash /tmp/miniforge.sh -b -p /tmp/miniforge3 \
@@ -89,9 +91,11 @@ RUN pip install --no-cache-dir "cmake>=4.2" ninja \
     && /tmp/miniforge3/bin/conda create -n mm2build -c conda-forge gxx=13 gcc=13 -y -q \
     && git clone --depth 1 https://github.com/addy90/map-matching-2.git /opt/map-matching-2 \
     && cd /opt/map-matching-2 \
+    && sed -i 's|COMMAND ${_b2} install|COMMAND ${_b2} -j'"${BUILD_JOBS}"' install|' external/boost/CMakeLists.txt \
+    && grep -q -- "-j${BUILD_JOBS} install" external/boost/CMakeLists.txt \
     && CC=/tmp/miniforge3/envs/mm2build/bin/gcc CXX=/tmp/miniforge3/envs/mm2build/bin/g++ \
        cmake -G Ninja -DCMAKE_BUILD_TYPE=Release -B build \
-    && cmake --build build --parallel "$(nproc)" --target install \
+    && cmake --build build --parallel "${BUILD_JOBS}" --target install \
     && install -Dm755 run/gcc/release/bin/map_matching_2 /usr/local/bin/map_matching_2 \
     && cd / && rm -rf /opt/map-matching-2 /tmp/miniforge3
 

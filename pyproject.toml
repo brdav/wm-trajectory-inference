@@ -47,6 +47,7 @@ slam = [
     "matplotlib",
     "lz4",
     # imported by depth_anything_3 (moviepy 2 removed `moviepy.editor`)
+    "plyfile",
     "moviepy==1.0.3",
     "evo",
     "e3nn",
