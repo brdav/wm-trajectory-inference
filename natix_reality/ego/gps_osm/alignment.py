@@ -16,6 +16,8 @@ import os
 
 import numpy as np
 
+from natix_reality.config import CHECKS
+
 
 def _umeyama_similarity(src, dst):
     """Rotation + translation + scale mapping src (N,2) onto dst (N,2)."""
@@ -33,7 +35,7 @@ def _umeyama_similarity(src, dst):
     return R, t, scale
 
 
-def match_gps_to_frames(frame_ids, extraction_fps, gps, max_dt=0.5):
+def match_gps_to_frames(frame_ids, extraction_fps, gps, max_dt=CHECKS.gps_pairing_max_dt_s):
     """Greedy one-to-one matching between keyframes and GPS fixes by elapsed
     time (closest pairs first), so each GPS fix anchors at most one keyframe
     -- GPS fixes arrive slower than keyframes here (~1 Hz vs. denser optical-

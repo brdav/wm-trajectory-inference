@@ -32,6 +32,7 @@ from pathlib import Path
 
 import cv2
 
+from natix_reality.config import AERIAL_IMAGES
 from natix_reality.aerial.render import SatRenderer
 from natix_reality.aerial.sources import sources_of
 
@@ -156,10 +157,10 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--countries", nargs="*", help="only these country folders of the dataset, e.g. Switzerland 'United States/Nevada'")
     ap.add_argument("--limit", type=int, help="random subset of this many records per bundle (test)")
-    ap.add_argument("--res", type=float, default=0.5)
+    ap.add_argument("--res", type=float, default=AERIAL_IMAGES.resolution_m_per_px)
     ap.add_argument("--format", choices=["webp", "jpg"], default="webp")
     ap.add_argument("--quality", type=int, default=90)
-    ap.add_argument("--max-missing", type=float, default=0.2, help="largest uncovered fraction of a crop that is still written")
+    ap.add_argument("--max-missing", type=float, default=AERIAL_IMAGES.max_missing_fraction, help="largest uncovered fraction of a crop that is still written")
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--redo-regions", nargs="*", default=[],
                     help="re-render the existing zips that list samples of these regions as unavailable (after adding sources for them)")

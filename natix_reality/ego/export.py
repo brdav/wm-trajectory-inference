@@ -19,6 +19,7 @@ The status of a recording follows the processing steps of the paper:
 Usage:  python3 -m natix_reality.ego.export [--dry_run] [--limit_sessions N]
 """
 import argparse
+import dataclasses
 import datetime
 import io
 import json
@@ -32,6 +33,7 @@ from pathlib import Path
 import numpy as np
 
 from natix_reality import paths
+from natix_reality.config import CHECKS, DEPTH_CHECK, DEPTH_SCALE
 
 TRAJ_ROOT = paths.TRAJ_ROOT
 DATASET_ROOT = paths.DATASET_ROOT.rstrip("/") + "/"  # clip_ids are DATASET_ROOT + the dataset-relative path
@@ -135,21 +137,19 @@ def integration_status(log_path):
     return status
 
 
-SCALE_CHECK_LOW, SCALE_CHECK_HIGH = 0.8, 1.25  # clip_qc.py's fused/GPS path-length band (see adjudicate())
-AGREE = (0.8, 1.25)        # depth/GPS scale ratio counted as agreement (depth scale is only ~+-10%)
-CLEAR = (1 / 1.5, 1.5)     # outside this: the two estimates clearly contradict each other
-CONFIDENT_MIN_FRAMES, CONFIDENT_MAX_REL_IQR = 5, 0.25  # a depth scale weaker than this cannot contradict
+DEPTH_CHECK.agree = (0.8, 1.25)        # depth/GPS scale ratio counted as agreement (depth scale is only ~+-10%)
+DEPTH_CHECK.clear = (1 / 1.5, 1.5)     # outside this: the two estimates clearly contradict each other
 
 
 def scale_check(gps, m, state):
     """Cross-check of a GPS-fused scale (clip_qc route needs_scale_check) against the depth-based one.
     m = that clip's estimate_metric_scale manifest record, state = its integration status.
-    verdict: confirmed (ratio in AGREE) | ambiguous | contradicted (ratio outside CLEAR) |
-             unavailable (no/failed/mismatched depth scale, or fewer than CONFIDENT_MIN_FRAMES frames).
+    verdict: confirmed (ratio in DEPTH_CHECK.agree) | ambiguous | contradicted (ratio outside DEPTH_CHECK.clear) |
+             unavailable (no/failed/mismatched depth scale, or fewer than DEPTH_CHECK.min_frames frames).
     confidence: "high" when the per-frame depth estimates are consistent (scale_rel_iqr <=
-    CONFIDENT_MAX_REL_IQR): the verdict is judged on the median ratio. "low" (noisy estimates): a clip can
-    only be contradicted if the WHOLE interquartile range of its per-frame scales lies outside CLEAR on one
-    side; "confirmed" needs the median in AGREE; anything else is ambiguous. So noisy depth can no longer
+    DEPTH_CHECK.max_rel_iqr): the verdict is judged on the median ratio. "low" (noisy estimates): a clip can
+    only be contradicted if the WHOLE interquartile range of its per-frame scales lies outside DEPTH_CHECK.clear on one
+    side; "confirmed" needs the median in DEPTH_CHECK.agree; anything else is ambiguous. So noisy depth can no longer
     block a verdict, but it cannot condemn a clip on a single unlucky median either."""
     out = {"depth_scale": None, "ratio": None, "verdict": "unavailable", "confidence": None,
            "n_frames_used": None, "scale_rel_iqr": None}
@@ -158,17 +158,17 @@ def scale_check(gps, m, state):
     tr = (state or {}).get("transferred") or {}
     depth, p25, p75 = tr.get("scale", m["scale"]), tr.get("scale_p25", m["scale_p25"]), tr.get("scale_p75", m["scale_p75"])
     out.update(depth_scale=depth, ratio=depth / gps, n_frames_used=m["n_frames_used"], scale_rel_iqr=m["scale_rel_iqr"])
-    if m["n_frames_used"] < CONFIDENT_MIN_FRAMES:
+    if m["n_frames_used"] < DEPTH_CHECK.min_frames:
         return out
     r = out["ratio"]
-    if m["scale_rel_iqr"] <= CONFIDENT_MAX_REL_IQR:
+    if m["scale_rel_iqr"] <= DEPTH_CHECK.max_rel_iqr:
         out["confidence"] = "high"
-        out["verdict"] = "confirmed" if AGREE[0] <= r <= AGREE[1] else "contradicted" if not (CLEAR[0] <= r <= CLEAR[1]) else "ambiguous"
+        out["verdict"] = "confirmed" if DEPTH_CHECK.agree[0] <= r <= DEPTH_CHECK.agree[1] else "contradicted" if not (DEPTH_CHECK.clear[0] <= r <= DEPTH_CHECK.clear[1]) else "ambiguous"
     else:
         out["confidence"] = "low"
         lo, hi = p25 / gps, p75 / gps
-        out["verdict"] = ("contradicted" if hi < CLEAR[0] or lo > CLEAR[1] else
-                          "confirmed" if AGREE[0] <= r <= AGREE[1] else "ambiguous")
+        out["verdict"] = ("contradicted" if hi < DEPTH_CHECK.clear[0] or lo > DEPTH_CHECK.clear[1] else
+                          "confirmed" if DEPTH_CHECK.agree[0] <= r <= DEPTH_CHECK.agree[1] else "ambiguous")
     return out
 
 
@@ -179,7 +179,7 @@ def adjudicate(chk, q):
     Returns the adjudication tag or None."""
     ratio = q.get("fused_over_gps_len")
     if (chk["verdict"] == "contradicted" and q.get("scale_reason") == "map_match_error_high"
-            and ratio is not None and SCALE_CHECK_LOW <= ratio <= SCALE_CHECK_HIGH):
+            and ratio is not None and CHECKS.length_ratio_min <= ratio <= CHECKS.length_ratio_max):
         return "gps_length_supports_fused"
     return None
 
@@ -465,8 +465,7 @@ def main():
     write_jsonl(sorted(out_rows, key=lambda o: o["recording"]), root / "recordings.jsonl")
     cfg = dict(created=datetime.datetime.now().isoformat(timespec="seconds"), recordings=len(out_rows),
                status_counts=dict(Counter(o["status"] for o in out_rows)), qc=qc_cfg,
-               depth_scale=dict(model="depth-anything/DA3METRIC-LARGE", agree_band=AGREE, contradicted_outside=CLEAR,
-                                confident_if=dict(min_frames=CONFIDENT_MIN_FRAMES, max_rel_iqr=CONFIDENT_MAX_REL_IQR)))
+               depth_scale=dict(model=DEPTH_SCALE.model, cross_check=dataclasses.asdict(DEPTH_CHECK)))
     with open(root / "release_config.json", "w") as f:
         json.dump(cfg, f, indent=2)
     print(f"wrote {root}/recordings.jsonl ({len(out_rows)} recordings), {len(sessions)} session zips")

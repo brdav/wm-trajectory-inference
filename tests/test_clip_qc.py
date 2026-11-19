@@ -7,6 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from natix_reality.config import CHECKS
 from natix_reality.ego import quality as clip_qc
 
 FPS = 10.0
@@ -62,13 +63,13 @@ class TestCheckSlam:
     def test_sustained_divergence_below_jump_ratio(self):
         # the run must stay below 10% of the steps, else the p90-based "typical step" absorbs it
         steps = np.ones(100)
-        steps[-clip_qc.SLAM_RUN_LEN:] = clip_qc.SLAM_RUN_RATIO * 2  # > run ratio, < jump ratio
+        steps[-CHECKS.run_len:] = CHECKS.run_ratio * 2  # > run ratio, < jump ratio
         ok, reason, *_ = clip_qc.check_slam(np.arange(101) / FPS, poses_along_x(steps))
         assert not ok and reason == "slam_jump"
 
     def test_short_spike_below_run_length_is_ok(self):
         steps = np.ones(100)
-        steps[-(clip_qc.SLAM_RUN_LEN - 1):] = clip_qc.SLAM_RUN_RATIO * 2
+        steps[-(CHECKS.run_len - 1):] = CHECKS.run_ratio * 2
         ok, *_ = clip_qc.check_slam(np.arange(101) / FPS, poses_along_x(steps))
         assert ok
 

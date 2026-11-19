@@ -46,13 +46,11 @@ import numpy as np
 # this is set before the worker processes are spawned -- same fix and reason as batch_infer.py.
 os.environ.setdefault("GLIBC_TUNABLES", "glibc.rtld.optional_static_tls=4000000")
 
+from natix_reality.config import DEPTH_SCALE
 from natix_reality.paths import DATASET_ROOT, PIPELINE_DIR, TRAJ_ROOT, runs_manifest
 
 DEFAULT_WORK_DIR = os.path.join(os.environ.get("SCRATCH", "/tmp"), "natix_metric_scale_work")  # transient per-clip files
 MANIFEST_NAME = "manifest_metric_scale.jsonl"
-MIN_FRAMES_USED = 1
-MAX_METRIC_DEPTH_M = 80.0
-BOTTOM_CROP_FRAC = 0.85  # ignore the bottom 15% of the image (hood)
 
 
 def candidate_clips(args):
@@ -201,13 +199,13 @@ def estimate_scale(slam_poses, frame_ids, points_xyz, frames_dir, K, undistort, 
         D.scatter_reduce_(0, (v * W + u)[ok], z[ok], reduce="amin")  # nearest point per pixel
         D = D.view(H, W).cpu().numpy()
 
-        rows = np.arange(H)[:, None] < BOTTOM_CROP_FRAC * H
-        m = np.isfinite(D) & ~sky & (metric < MAX_METRIC_DEPTH_M) & rows
+        rows = np.arange(H)[:, None] < DEPTH_SCALE.bottom_crop_fraction * H
+        m = np.isfinite(D) & ~sky & (metric < DEPTH_SCALE.max_depth_m) & rows
         if m.sum() < 200:
             continue
         per_frame.append((int(frame_ids[k]), float(np.median(metric[m] / D[m])), int(m.sum())))
-    if len(per_frame) < MIN_FRAMES_USED:
-        raise RuntimeError(f"only {len(per_frame)} usable frames (< {MIN_FRAMES_USED})")
+    if len(per_frame) < DEPTH_SCALE.min_frames:
+        raise RuntimeError(f"only {len(per_frame)} usable frames (< {DEPTH_SCALE.min_frames})")
     s = np.array([p[1] for p in per_frame])
     stats = {"scale": float(np.median(s)), "scale_p25": float(np.percentile(s, 25)),
              "scale_p75": float(np.percentile(s, 75)), "n_frames_used": len(s)}

@@ -75,6 +75,7 @@ from shapely import wkt
 
 from natix_reality.map_images import renderer as ob
 from natix_reality.road_topology import describe as rt
+from natix_reality.config import MAP_IMAGES
 from natix_reality.paths import DATASET_ROOT, RELEASE_ROOT, SAMPLE_MANIFEST as SAMPLES_PARQUET  # noqa: E402
 
 TICKS_PER_S = 10  # path samples per second; one marker dot per second
@@ -351,13 +352,13 @@ def main():
     ap.add_argument("--seed", type=int, default=0, help="seed of the stable clip ordering used by --limit-clips")
     ap.add_argument("--max-map-match-error-m", type=float,
                     help="skip clips whose mean map-match error (manifest) is larger; ~2.0 is sensible for --path predicted")
-    ap.add_argument("--max-snippet-error-m", type=float, default=6.0,
+    ap.add_argument("--max-snippet-error-m", type=float, default=MAP_IMAGES.max_mean_deviation_m,
                     help="mean predicted-vs-map-matched distance over the drawn 5 s above which a moment is unplottable "
                          "(<= 0 disables the gate)")
-    ap.add_argument("--max-snippet-max-error-m", type=float, default=12.0, help="same, for the maximum distance")
-    ap.add_argument("--horizon", type=float, default=5.0, help="seconds of future path")
+    ap.add_argument("--max-snippet-max-error-m", type=float, default=MAP_IMAGES.max_max_deviation_m, help="same, for the maximum distance")
+    ap.add_argument("--horizon", type=float, default=MAP_IMAGES.horizon_s, help="seconds of future path")
     ap.add_argument("--max-per-clip", type=int, default=100, help="maximum number of images per clip")
-    ap.add_argument("--res", type=float, default=0.5, help="map resolution in m/pixel")
+    ap.add_argument("--res", type=float, default=MAP_IMAGES.resolution_m_per_px, help="map resolution in m/pixel")
     ap.add_argument("--workers", type=int, default=8, help="worker processes (each loads its own MapRenderer)")
     ap.add_argument("--places", help="places parquet of extract_places.py for the city in the route text "
                                      "(default: <osm-data>/_places.parquet if it exists)")
