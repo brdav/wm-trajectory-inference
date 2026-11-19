@@ -38,11 +38,11 @@ SOURCES = {
                       url="https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg"),
     "basemap_at": dict(kind="xyz", regions=["Austria"], license="CC BY 4.0",
                        url="https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg"),
-    "gsi": dict(kind="xyz", regions=["Japan"], license="GSI terms", 
+    "gsi": dict(kind="xyz", regions=["Japan"], license="Public Data License 1.0 (GSI)",
                 url="https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg"),
     "naip": dict(kind="cog", regions=["Puerto Rico"], prefixes=["United States_"], license="public domain",
                 stac="https://planetarycomputer.microsoft.com/api/stac/v1/search", collection="naip", sas=True),
-    "pdok_nl": dict(kind="xyz", regions=["Netherlands"], license="CC0",
+    "pdok_nl": dict(kind="xyz", regions=["Netherlands"], license="CC BY 4.0",
                     url="https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/{z}/{x}/{y}.jpeg"),
     "ign_fr": dict(kind="xyz", regions=["France"], license="Licence Ouverte 2.0",
                    url="https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS"
@@ -50,17 +50,17 @@ SOURCES = {
     "pnoa_es": dict(kind="xyz", regions=["Spain"], license="CC BY 4.0",
                     url="https://www.ign.es/wmts/pnoa-ma?service=WMTS&request=GetTile&version=1.0.0&layer=OI.OrthoimageCoverage"
                         "&style=default&tilematrixset=GoogleMapsCompatible&tilematrix={z}&tilerow={y}&tilecol={x}&format=image/jpeg"),
-    "flanders": dict(kind="xyz", regions=["Belgium"], license="Flanders geowebservices terms (free reuse), release confirmed by the user 2026-10-23, attribution required",
+    "flanders": dict(kind="xyz", regions=["Belgium"], license="Flemish open-data licence (Modellicentie gratis hergebruik; version not stated in the records), attribution required",
                      url="https://geo.api.vlaanderen.be/OMW/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=omwrgb25vl&STYLE="
                          "&TILEMATRIXSET=GoogleMapsVL&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/png"),
-    "cuzk_cz": dict(kind="wms", regions=["Czech Republic"], license="CC BY 4.0 (check)", 
+    "cuzk_cz": dict(kind="wms", regions=["Czech Republic"], license="CC BY 4.0",
                     url=wms("https://ags.cuzk.gov.cz/arcgis1/services/ORTOFOTO/MapServer/WMSServer", "0")),
     "gurs_si": dict(kind="wms", regions=["Slovenia"], license="CC BY 4.0",
                     url=wms("https://storitve.eprostor.gov.si/ows-pub-wms/SI.GURS.ZPDZ/ows", "DOF5")),
     "gugik_pl": dict(kind="sheets", regions=["Poland"], license="GUGiK: free for any purpose (no named licence); release confirmed by the user 2026-10-23, attribution required; WMS/WMTS forbid harvesting"),
-    "dgt_pt": dict(kind="wms", regions=["Portugal"], license="CC BY (version to confirm)",
+    "dgt_pt": dict(kind="wms", regions=["Portugal"], license="CC BY 4.0",
                    url=wms("https://cartografia.dgterritorio.gov.pt/wms/ortos2025", "Ortos2025-RGB")),
-    "ontario": dict(kind="xyz", regions=["Canada"], poly="north-america/canada/ontario", license="OGL-Ontario (check partner imagery)", 
+    "ontario": dict(kind="xyz", regions=["Canada"], poly="north-america/canada/ontario", license="OGL-Ontario",
                     url="https://ws.lioservices.lrc.gov.on.ca/arcgis2/rest/services/LIO_Imagery/Ontario_Imagery_Web_Map_Service/MapServer/tile/{z}/{y}/{x}"),
     "quebec": dict(kind="wms", regions=["Canada"], poly="north-america/canada/quebec", license="CC BY 4.0 (partner imagery excluded)",
                    url=wms("https://servicesmatriciels.mern.gouv.qc.ca/erdas-iws/ogc/wms/Imagerie_Aeroportee_Forestiere_Historique",
@@ -107,14 +107,14 @@ SOURCES = {
                    url=wms("https://tiles.kartat.kapsi.fi/ortokuva", "ortokuva")),
     "bolzano": dict(kind="wms", regions=["Italy"], bbox=(10.35, 46.2, 12.5, 47.1), license="CC BY 4.0",
                     url=wms("https://geoservices.buergernetz.bz.it/mapproxy/p_bz-Orthoimagery/ows", "Aerial-2020-RGB")),
-    "trento": dict(kind="wms", regions=["Italy"], bbox=(10.4, 45.65, 11.5, 46.55), status="unclear", license="layer licence not stated (PAT portals: CC BY 4.0)",
+    "trento": dict(kind="wms", regions=["Italy"], bbox=(10.4, 45.65, 11.5, 46.55), status="unclear", license="CC BY 4.0 (geodati.gov.it record, which also lists 'Copyright')",
                    url=wms("https://siat.provincia.tn.it/geoserver/stem/ecw-rgb-2015/wms", "ecw-rgb-2015")),
     "toscana": dict(kind="wms", regions=["Italy"], bbox=(9.7, 42.3, 12.4, 44.5), crop_left=24, license="CC BY 4.0 (RNDT record)",
                     url=wms("https://www502.regione.toscana.it/ows_ofc/com.rt.wms.RTmap/wms?map=owsofc_rt&", "rt_ofc.5k23.32bit", pad=24)),
     # imported from a colleague's tile cache (/iopsstor/scratch/cscs/qzou/natix_aerial/tiles, import_tiles.py); the user confirmed the
     # licences on 2026-10-23 (all except PCN 2012, which is not used). AGEA: flights 2022-2024 are CC BY 4.0 on the AGEA portal.
     "li_swisstopo": dict(kind="imported", regions=["Liechtenstein"], year="latest", gsd_m=0.10, license="swisstopo OGD"),
-    "it_trento_pat2015": dict(kind="imported", regions=["Italy"], year=2015, gsd_m=0.20, license="CC BY 4.0 (PAT portals)"),
+    "it_trento_pat2015": dict(kind="imported", regions=["Italy"], year=2015, gsd_m=0.20, license="CC BY 4.0 (PAT metadata record)"),
     "it_veneto_agea2024": dict(kind="imported", regions=["Italy"], year=2024, gsd_m=0.20, license="AGEA CC BY 4.0 (regional WMS copy)"),
     "it_emiliaromagna_agea2023": dict(kind="imported", regions=["Italy"], year=2023, gsd_m=0.20, license="AGEA CC BY 4.0 (regional WMS copy)"),
     "it_lazio_agea2023": dict(kind="imported", regions=["Italy"], year=2023, gsd_m=0.20, license="AGEA CC BY 4.0 (regional WMS copy)"),
@@ -124,8 +124,10 @@ SOURCES = {
                         license="CC BY 4.0 (data.gov.ro record, MApN / AIGA)",
                         note="data.gov.ro 'Ortoimagini scara 1:5000 pentru teritoriul Romaniei', GeoTIFF 1.5 m EPSG:31700; native 1.5 m, so the "
                              "0.5 m/px crops are ~3x upsampled (blurry); fetched at z17, upsampled to z18"),
-    "lv_lgia": dict(kind="imported", regions=["Latvia"], year="cycle 3", gsd_m=1.32, license="LGIA open data (old cycles); confirmed by the user 2026-10-23",
-                    note="LGIA orthophoto cycle 3 open ArcGIS tile cache, native 1.32 m, fetched at z16 and upsampled 4x to z18 (blurry)"),
+    "lv_lgia": dict(kind="imported", regions=["Latvia"], year="cycle 3", gsd_m=1.32, license="CC BY 4.0 (LGIA open data)",
+                    note="LGIA orthophoto cycle 3 (2007-2008), open ArcGIS tile cache. The product is 0.5 m/px (the service offers levels down to 0.53 and "
+                         "0.26 m/px), but we imported level 9 (1.32 m/px, ~z16) and upsampled 4x to z18, so the crops are blurry; gsd_m is that effective "
+                         "resolution, not the native one"),
     # not routed: licence not confirmed
     "pcn_it": dict(kind="wms", regions=["Italy"], status="unclear", license="PCN/MASE 2012 AGEA ortho: no licence stated, reportedly excluded from open licence",
                    url=wms("http://wms.pcn.minambiente.it/ogc?map=/ms_ogc/WMS_v1.3/raster/ortofoto_colore_12.map", "OI.ORTOIMMAGINI.2012.32")),
@@ -134,7 +136,7 @@ SOURCES = {
 
 # credit line per source, for the attribution of the released images (the index of every image lists the sources it used)
 ATTRIBUTION = {
-    "swisstopo": "(c) swisstopo", "basemap_at": "basemap.at", "gsi": "GSI Japan", "naip": "USGS NAIP", "pdok_nl": "PDOK / Kadaster / Beeldmateriaal NL",
+    "swisstopo": "(c) swisstopo", "basemap_at": "basemap.at", "gsi": "Source: GSI website (Geospatial Information Authority of Japan); edited", "naip": "USDA NAIP", "pdok_nl": "PDOK / Kadaster / Beeldmateriaal NL",
     "ign_fr": "IGN", "pnoa_es": "PNOA (c) Instituto Geografico Nacional de Espana, CC BY 4.0 scne.es", "flanders": "Digitaal Vlaanderen",
     "cuzk_cz": "CUZK", "gurs_si": "GURS (Geodetska uprava Republike Slovenije)", "gugik_pl": "GUGiK", "dgt_pt": "DGT (Direcao-Geral do Territorio)",
     "ontario": "Ontario Ministry of Natural Resources / LIO (OGL-Ontario)", "quebec": "Gouvernement du Quebec (MRNF)",

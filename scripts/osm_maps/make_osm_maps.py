@@ -238,10 +238,12 @@ def process_clip(row, samples, a, files, texts):
         if n_made >= a["max_per_clip"]:
             break
         t0 = float(smp["start_s"])                               # start frame of the sample, on the video's own clock
-        if t0 < cp.t0_clip - 1e-6 or t0 + a["horizon"] > cp.t1_clip + 1e-6:
-            skipped["outside_pose_range"] += 1                   # poses do not cover this sample's full 5 s
+        # the poses must cover the sample's whole window: the horizon, or the chunk's own length for a tail chunk (< 5 s)
+        hz = min(a["horizon"], smp.get("chunk_s", a["horizon"]))
+        if t0 < cp.t0_clip - 1e-6 or t0 + hz > cp.t1_clip + 1e-6:
+            skipped["outside_pose_range"] += 1                   # poses do not cover this sample's window
             continue
-        tau = t0 + np.linspace(0.0, a["horizon"], int(round(a["horizon"] * TICKS_PER_S)) + 1)
+        tau = t0 + np.linspace(0.0, hz, int(round(hz * TICKS_PER_S)) + 1)
         err_mean = err_max = None
         lon_s, lat_s = cp.to_ll.transform(*cp.predicted(tau[:1])[0])
         if not _has_map_data(mr, lat_s, lon_s):               # before the gate: not-prepared is not a bad fit
@@ -275,6 +277,8 @@ def process_clip(row, samples, a, files, texts):
             skipped["no_heading"] += 1
             continue
         name = f"{time_dir}_s{int(smp['sample_index']):04d}"     # entry names inside the session zip
+        if "video_start_frame" in smp:                           # shifted-eval chunk: sample_index repeats per chunk / eval set
+            name = f"{time_dir}_f{smp['video_start_frame']:06d}_{hashlib.sha1(smp['sample_id'].encode()).hexdigest()[:8]}"
         lon0, lat0 = cp.to_ll.transform(*path[0])
         length = float(np.hypot(*np.diff(path, axis=0).T).sum())
         traj = None
@@ -305,7 +309,7 @@ def process_clip(row, samples, a, files, texts):
             sample_index=int(smp["sample_index"]), start_frame=int(smp["start_frame"]), t0_s=round(t0, 2), path=option,
             lat=lat0, lon=lon0, heading_deg=round(heading, 2), region=o["meta"]["country"],
             drive_side=o["meta"]["drive_side"], path_length_m=round(length, 1),
-            mean_speed_kmh=round(length / a["horizon"] * 3.6, 1) if option != "none" else None,
+            mean_speed_kmh=round(length / hz * 3.6, 1) if option != "none" else None,
             path_drawn=traj is not None, n_features=o["meta"]["n_features"],
             path_turn_deg=_turn_deg(path),
             map_match_error_mean_m=(row.get("gps_fusion") or {}).get("map_match_error_mean_m"),
@@ -418,12 +422,34 @@ def main():
         rows = rows[:a.limit_clips]
     keep = {rel_clip(r["clip_id"], a.dataset_root) for r in rows}
     clip_col = "source_video_path" if "source_video_path" in pq.read_schema(a.samples).names else "source_clip_path"
-    t = pq.read_table(a.samples, columns=["sample_id", clip_col, "sample_index", "start_frame", "start_s"])
+    # shifted_eval manifests (natix) cut chunks out of LONG clips made of several consecutive videos: start_s / sample_index
+    # count from the chunk start and source_video_path is only the clip's first video. `segments` says which video holds which
+    # chunk frames (video_start_frame = frame in that video's 24 fps resample). The chunk is placed at its first frame:
+    # video = segments[0] (skipped when the first frame has no GT), t0 = video_start_frame / fps.
+    names = pq.read_schema(a.samples).names
+    shifted = "segments" in names
+    cols = ["sample_id", clip_col, "sample_index", "start_frame", "start_s"] + (["clip_start_frame", "fps", "segments"] if shifted else [])
+    if shifted and "num_frames" in names:
+        cols.append("num_frames")                                # a chunk shorter than 5 s (tail chunk) gets its own, shorter horizon
+    t = pq.read_table(a.samples, columns=cols)
     by = collections.defaultdict(list)
-    for sid, vp, si, sf, ss in zip(*(t[c].to_pylist() for c in ("sample_id", clip_col, "sample_index",
-                                                               "start_frame", "start_s"))):
+    n_no_gt_start = 0
+    for i, (sid, vp, si, sf, ss) in enumerate(zip(*(t[c].to_pylist() for c in cols[:5]))):
+        smp = dict(sample_id=sid, sample_index=si, start_frame=sf, start_s=ss, clip_start_frame=0)
+        if shifted:
+            seg = (t["segments"][i].as_py() or [None])[0]
+            if seg is None or seg["chunk_frame_start"] != 0:
+                n_no_gt_start += 1                               # no ground truth at the chunk's first frame
+                continue
+            vp = seg["video_path"]
+            smp.update(clip_start_frame=int(t["clip_start_frame"][i].as_py()),
+                       start_s=seg["video_start_frame"] / float(t["fps"][i].as_py()), video_start_frame=seg["video_start_frame"])
+            if "num_frames" in cols:                             # N frames last (N - 1) / fps s
+                smp["chunk_s"] = (int(t["num_frames"][i].as_py()) - 1) / float(t["fps"][i].as_py())
         if vp in keep:
-            by[vp].append(dict(sample_id=sid, sample_index=si, start_frame=sf, start_s=ss))
+            by[vp].append(smp)
+    if n_no_gt_start:
+        print(f"{n_no_gt_start} chunks skipped: no GT at the chunk's first frame", flush=True)
     n_samples = sum(len(v) for v in by.values())
     print(f"{len(rows)} fused clips selected -> {n_samples} samples in {a.samples}; path={a.path}; horizon={a.horizon}s",
           flush=True)
@@ -447,7 +473,7 @@ def main():
     by_session = collections.defaultdict(list)
     for r in rows:
         key = rel_clip(r["clip_id"], a.dataset_root)
-        smp = sorted(by.get(key, []), key=lambda x: x["sample_index"])
+        smp = sorted(by.get(key, []), key=lambda x: (x.get("video_start_frame", 0), x["sample_index"]))
         if smp:
             by_session[clip_files(r["clip_id"], a.dataset_root)[0]].append((r, smp))
     si, sn = (int(v) for v in a.shard.split("/"))
