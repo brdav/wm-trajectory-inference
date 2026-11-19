@@ -32,9 +32,9 @@ Without a container, `pip install -e ".[slam,torch]"` installs the package, with
 [`map_matching_2`](https://github.com/addy90/map-matching-2) binary on the `PATH` (the Dockerfile shows the aarch64
 workaround for Depth Anything 3).
 
-`python -m natix_reality.weights` downloads the pretrained models, with checksums, into `$TORCH_HOME` and `$HF_HOME`; run it
-once where there is internet access. The job scripts default `TORCH_HOME` to a copy in
-`/capstor/store/cscs/swissai/ab036/checkpoints/torch_hub`. Dataset paths are in `natix_reality/paths.py` and can be
+`python -m natix_reality.weights` downloads the pretrained models, with checksums, into the model cache `$MODEL_CACHE`
+(`torch_hub/` and `huggingface/` inside it); run it once where there is internet access. The job scripts default
+`MODEL_CACHE` to `/capstor/store/cscs/swissai/ab036/checkpoints`. Dataset paths are in `natix_reality/paths.py` and can be
 overridden with environment variables of the same name.
 
 ## Running

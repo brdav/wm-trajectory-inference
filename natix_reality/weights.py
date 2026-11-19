@@ -1,12 +1,16 @@
 """Downloads the pretrained models of the processing into the model caches.
 
-  python -m natix_reality.weights [--torch_home DIR] [--skip_hf]
+  python -m natix_reality.weights [--model_cache DIR] [--skip_hf]
 
-* `TORCH_HOME` (default `~/.cache/torch`): the SALAD checkpoint and the DINOv2 weights the loop closure of the
-  visual odometry needs, and the DINOv2 hub repository at the pinned commit (the loop closure loads the backbone
-  with `torch.hub.load("facebookresearch/dinov2", ...)`, which finds the repository in `hub/`).
-* `HF_HOME` (default `~/.cache/huggingface`): the Depth Anything 3 models of the visual odometry and of the
-  depth-based scale, from the Hugging Face hub.
+The models go into the model cache, `--model_cache` or the environment variable `MODEL_CACHE`. Without either, the
+libraries' own defaults apply (`~/.cache/torch`, `~/.cache/huggingface`); `TORCH_HOME` and `HF_HOME` override the two
+parts:
+
+* `<cache>/torch_hub`: the SALAD checkpoint and the DINOv2 weights that the loop closure of the visual odometry needs,
+  and the DINOv2 hub repository at the pinned commit (the loop closure loads the backbone with
+  `torch.hub.load("facebookresearch/dinov2", ...)`, which finds the repository in `hub/`).
+* `<cache>/huggingface`: the Depth Anything 3 models of the visual odometry and of the depth-based scale, from the
+  Hugging Face hub.
 
 Downloaded files are verified against a SHA-256 checksum; files that are already present and valid are kept.
 Run it once on a machine with internet access; compute nodes may have none.
@@ -84,10 +88,13 @@ def fetch_hf(models) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--torch_home", default=os.environ.get("TORCH_HOME", str(Path.home() / ".cache" / "torch")))
+    ap.add_argument("--model_cache", help="folder of the model caches (default: environment variable MODEL_CACHE)")
     ap.add_argument("--skip_hf", action="store_true", help="do not download the Depth Anything 3 models")
     args = ap.parse_args()
-    hub = Path(args.torch_home) / "hub"
+    if args.model_cache:
+        os.environ["TORCH_HOME"] = os.path.join(args.model_cache, "torch_hub")
+        os.environ["HF_HOME"] = os.path.join(args.model_cache, "huggingface")
+    hub = Path(os.environ.get("TORCH_HOME", Path.home() / ".cache" / "torch")) / "hub"
     for name, (url, digest) in CHECKPOINTS.items():
         fetch_checkpoint(url, digest, hub / "checkpoints" / name)
     fetch_dinov2(hub)

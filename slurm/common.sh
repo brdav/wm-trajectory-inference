@@ -10,10 +10,10 @@ TRAJ_ROOT="${TRAJ_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/nat
 PIPELINE_DIR="$TRAJ_ROOT/_pipeline"
 EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"  # container environment of the steps; includes osmium for the map matching
 
-# Model caches, filled by `python -m natix_reality.weights`. TORCH_HOME holds the loop-closure model of the visual odometry
-# (SALAD checkpoint, DINOv2); HF_HOME holds the Depth Anything 3 models.
-export TORCH_HOME="${TORCH_HOME:-/capstor/store/cscs/swissai/ab036/checkpoints/torch_hub}"
-export HF_HOME="${HF_HOME:-${SCRATCH:-$HOME}/hf_home}"
+# Model caches, filled by `python -m natix_reality.weights`: MODEL_CACHE/torch_hub (loop-closure model) and
+# MODEL_CACHE/huggingface (Depth Anything 3). The package derives TORCH_HOME and HF_HOME from MODEL_CACHE when it is
+# imported; setting either variable overrides its part.
+export MODEL_CACHE="${MODEL_CACHE:-/capstor/store/cscs/swissai/ab036/checkpoints}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"  # the package is imported from the checkout
 
 STOP_FILE="$PIPELINE_DIR/STOP"  # touch it to stop the chain of jobs
