@@ -10,8 +10,8 @@ TRAJ_ROOT="${TRAJ_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/nat
 PIPELINE_DIR="$TRAJ_ROOT/_pipeline"
 EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"  # container environment of the steps; includes osmium for the map matching
 
-# Model caches. TORCH_HOME holds hub/checkpoints/dino_salad.ckpt and hub/facebookresearch_dinov2_main (loop-closure
-# model of the visual odometry); HF_HOME holds the Depth Anything 3 weights, which are downloaded on first use.
+# Model caches, filled by `python -m natix_reality.weights`. TORCH_HOME holds the loop-closure model of the visual odometry
+# (SALAD checkpoint, DINOv2); HF_HOME holds the Depth Anything 3 models.
 export TORCH_HOME="${TORCH_HOME:-/capstor/store/cscs/swissai/ab036/checkpoints/torch_hub}"
 export HF_HOME="${HF_HOME:-${SCRATCH:-$HOME}/hf_home}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"  # the package is imported from the checkout

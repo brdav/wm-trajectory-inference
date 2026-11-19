@@ -27,10 +27,10 @@ All thresholds are in natix_reality.config.CHECKS.
   ego_failed         not slam_ok: the poses are never used
 
 Input: the working result.npz files in the session zips under --traj_root (and the raw GPS CSVs of the dataset for
-the length check). Output: one CSV row per recording (column `clip` = path of the video relative to the dataset
+the length check). Output: one CSV row per recording (column `recording` = path of the video relative to the dataset
 root) plus `<out>.config.json` with the thresholds and the route counts. CPU only.
 
-Usage:  python -m natix_reality.ego.quality --out clip_qc.csv [--workers 32] [--limit_zips N]
+Usage:  python -m natix_reality.ego.quality --out qc.csv [--workers 32] [--limit_zips N]
 """
 import argparse
 import dataclasses
@@ -126,7 +126,7 @@ def write_config(csv_path, df):
     """Write <csv>.config.json: the QC version, every threshold and the number of recordings per route."""
     cfg = dict(qc_version=QC_VERSION, created=datetime.datetime.now().isoformat(timespec="seconds"),
                thresholds=dataclasses.asdict(CHECKS),
-               n_clips=int(len(df)), routes={k: int(v) for k, v in df.route.value_counts().items()})
+               n_recordings=int(len(df)), routes={k: int(v) for k, v in df.route.value_counts().items()})
     with open(str(csv_path) + ".config.json", "w") as f:
         json.dump(cfg, f, indent=2)
     return cfg
@@ -152,7 +152,7 @@ def process_zip(zip_path):
             continue
         csv_path = raw_csv_path(zip_path, member)
         video = str(csv_path.relative_to(DATASET_ROOT).with_suffix(".mp4"))
-        row = dict(clip=video, route="no_result")
+        row = dict(recording=video, route="no_result")
         try:
             z = np.load(io.BytesIO(zf.read(member)))
             t = (z["frame_ids"] - 1) / float(z["extraction_fps"])  # keyframe times (s), the time base of the GPS fusion
@@ -202,7 +202,7 @@ def main():
     global TRAJ_ROOT  # --traj_root overrides the module default (read by raw_csv_path in the worker processes)
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--traj_root", default=str(TRAJ_ROOT), help="Trajectories root holding the session zips")
-    ap.add_argument("--out", default=str(TRAJ_ROOT / "_pipeline" / "clip_qc.csv"),
+    ap.add_argument("--out", default=str(TRAJ_ROOT / "_pipeline" / "qc.csv"),
                     help="Output CSV, one row per recording")
     ap.add_argument("--workers", type=int, default=32)
     ap.add_argument("--limit_zips", type=int, default=None, help="testing")
@@ -217,7 +217,7 @@ def main():
             rows += r
             if k % 5000 == 0:
                 print(f"  {k}/{len(zips)} zips", flush=True)
-    df = pd.DataFrame(rows).sort_values("clip")
+    df = pd.DataFrame(rows).sort_values("recording")
     df.to_csv(args.out, index=False)
     write_config(args.out, df)
     print(f"wrote {args.out} (+ .config.json): {len(df)} recordings")

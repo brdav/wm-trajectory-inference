@@ -31,16 +31,16 @@ import time
 import zipfile
 from pathlib import Path
 
-from natix_reality.paths import DATASET_ROOT, SAMPLE_MANIFEST, TRAJ_ROOT
+from natix_reality.paths import DATASET_ROOT, SEGMENT_MANIFEST, TRAJ_ROOT
 from natix_reality.segments import source_videos
 
 
-def _group_by_session(dataset_root, out_root, countries, sample_manifest):
+def _group_by_session(dataset_root, out_root, countries, segment_manifest):
     """Group the manifest's source videos by session (two parents above the FRONT_FOLDER, mirrored into out_root,
     see natix_reality.ego.undistort.session_cache_dir). Returns {session_out_dir: [video paths]}."""
     dataset_root = Path(dataset_root)
     sessions = {}
-    for rel in source_videos(sample_manifest, countries):
+    for rel in source_videos(segment_manifest, countries):
         video_path = dataset_root / rel
         session_out_dir = Path(out_root) / video_path.parents[2].relative_to(dataset_root)
         sessions.setdefault(session_out_dir, []).append(video_path)
@@ -117,7 +117,7 @@ def main() -> None:
                    help="Dataset root that the manifest's relative video paths are resolved against")
     p.add_argument("--out_root", default=TRAJ_ROOT,
                    help="Trajectories output root (--out_root of natix_reality.ego.batch)")
-    p.add_argument("--sample_manifest", default=SAMPLE_MANIFEST,
+    p.add_argument("--segment_manifest", default=SEGMENT_MANIFEST,
                    help="Segment manifest (parquet) listing the recordings, i.e. what each session should contain")
     p.add_argument("--countries", nargs="+", default=None, help="Restrict to these country subdirs (default: all)")
     p.add_argument("--min_age_days", type=float, default=7.0,
@@ -130,7 +130,7 @@ def main() -> None:
     out_root = Path(args.out_root)
     manifest_f = None if args.dry_run else open(out_root / "packed_sessions.jsonl", "a")
 
-    sessions = _group_by_session(args.dataset_root, out_root, args.countries, args.sample_manifest)
+    sessions = _group_by_session(args.dataset_root, out_root, args.countries, args.segment_manifest)
     print(f"{len(sessions)} sessions found under --countries filter", flush=True)
 
     n_packed = n_merged = n_incomplete = n_busy = n_already = 0
@@ -162,7 +162,7 @@ def main() -> None:
                   f"({n_files} files)", flush=True)
             manifest_f.write(json.dumps({
                 "session": session_rel, "zip_path": str(zp), "n_files": n_files, "merged": merged,
-                "n_clips": len(video_paths), "packed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "n_recordings": len(video_paths), "packed_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
             }) + "\n")
             manifest_f.flush()
 

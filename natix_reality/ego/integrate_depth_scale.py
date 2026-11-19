@@ -44,13 +44,14 @@ from pathlib import Path
 
 import numpy as np
 
+from natix_reality.config import DEPTH_SCALE
 from natix_reality.paths import PIPELINE_DIR, TRAJ_ROOT
 
 DEFAULT_WORK_DIR = os.path.join(os.environ.get("SCRATCH", "/tmp"), "natix_metric_scale_work")
 NEW_KEYS = ("metric_scale", "metric_poses", "metric_scale_json")
 MAX_ALIGN_RESID = 0.05  # max |rerun - aligned stored| position residual / path length to transfer a scale
 # Estimator settings of metric_scale_json; the values stored with the scale take precedence.
-DEFAULT_ESTIMATOR = {"model": "depth-anything/DA3METRIC-LARGE", "n_frames_requested": 50,
+DEFAULT_ESTIMATOR = {"model": DEPTH_SCALE.model, "n_frames_requested": 50,
                      "pcd_stride": 3, "process_res": 504}
 
 
@@ -171,8 +172,8 @@ def process_session(session, recordings, traj_root, dry_run, force):
     """Integrate the scales of one session into its zip. Returns the log record of the session."""
     t0 = time.time()
     zip_path = Path(traj_root) / (session + ".zip")
-    rec = {"session": session, "n_clips": len(recordings), "updated": 0, "skipped": {}, "status": "ok",
-           "updated_inner": [], "transferred": {}, "mismatch_detail": {}}
+    rec = {"session": session, "n_recordings": len(recordings), "updated": 0, "skipped": {}, "status": "ok",
+           "updated_members": [], "transferred": {}, "mismatch_detail": {}}
     try:
         if not zip_path.exists():
             rec["status"] = "no_zip"
@@ -195,7 +196,7 @@ def process_session(session, recordings, traj_root, dry_run, force):
                     if reason == "transferred":
                         rec["transferred"][inner] = detail
             rec["updated"] = len(updates)
-            rec["updated_inner"] = sorted(updates)
+            rec["updated_members"] = sorted(updates)
             if dry_run or not updates:
                 rec["status"] = "dry_run" if dry_run else "nothing_to_do"
                 return rec

@@ -15,14 +15,14 @@
 #
 #   sbatch slurm/map_images.sbatch                                   # 4 tasks; use --array=0-(N-1) and N_SHARDS=N together
 #   N_SHARDS=8 sbatch --array=0-7 slurm/map_images.sbatch
-#   COUNTRIES="Switzerland" LIMIT_CLIPS=200 sbatch slurm/map_images.sbatch     # small test first
+#   COUNTRIES="Switzerland" LIMIT_RECORDINGS=200 sbatch slurm/map_images.sbatch     # small test first
 #   NO_TEXT=1 PATH_KIND=map_matched sbatch slurm/map_images.sbatch   # the road-snapped path instead of the estimated one, no text
 #   TEXT_ONLY=1 OUT=<dir>/text_predicted sbatch slurm/map_images.sbatch   # descriptions only, for existing images
 #
 # The descriptions are written next to the images (OUT=.../maps_predicted -> .../text_predicted, or TEXT_OUT).
 # Resumable: a session listed in done_sessions.shard<i>of<N>.txt is skipped; after a timeout or a crash submit the same
 # command again (same N_SHARDS). Images are lossless webp. For another dataset set DATASET_ROOT, RELEASE_ROOT,
-# SAMPLE_MANIFEST, OSM_DATA and OUT.
+# SEGMENT_MANIFEST, OSM_DATA and OUT.
 set -u
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
@@ -36,7 +36,7 @@ EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
 SHARD="${SLURM_ARRAY_TASK_ID:-0}"
 EXTRA=()
 [ -n "${COUNTRIES:-}" ] && EXTRA+=(--countries $COUNTRIES)
-[ -n "${LIMIT_CLIPS:-}" ] && EXTRA+=(--limit-clips "$LIMIT_CLIPS")
+[ -n "${LIMIT_RECORDINGS:-}" ] && EXTRA+=(--limit-recordings "$LIMIT_RECORDINGS")
 [ -n "${TEXT_OUT:-}" ] && EXTRA+=(--text-out "$TEXT_OUT")
 [ -n "${NO_TEXT:-}" ] && EXTRA+=(--no-text)           # no descriptions
 [ -n "${TEXT_ONLY:-}" ] && EXTRA+=(--text-only)     # only the descriptions, no images

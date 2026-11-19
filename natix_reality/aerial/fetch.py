@@ -162,7 +162,7 @@ def main():
     ap.add_argument("--maps", required=True, help="map output dir (index*.jsonl, one record per map image)")
     ap.add_argument("--cache", required=True, help="tile cache")
     ap.add_argument("--regions", nargs="+", required=True)
-    ap.add_argument("--limit-samples", type=int, help="random subset of segments per region (pilot)")
+    ap.add_argument("--limit-segments", type=int, help="random subset of segments per region (pilot)")
     ap.add_argument("--rate", type=float, default=10.0, help="max requests per second (all workers)")
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--dry-run", action="store_true",
@@ -173,7 +173,7 @@ def main():
     sess = requests.Session()
     sess.headers["User-Agent"] = UA
     lim = Limiter(a.rate)
-    for reg, (la, lo) in read_segments(a.maps, set(a.regions), a.limit_samples).items():
+    for reg, (la, lo) in read_segments(a.maps, set(a.regions), a.limit_segments).items():
         ids = window_tile_ids(la, lo, ZOOM, HALF_M)
         xs, ys = ids % n, ids // n
         srcs = sources_of(reg)

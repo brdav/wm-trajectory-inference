@@ -1,0 +1,99 @@
+"""Downloads the pretrained models of the processing into the model caches.
+
+  python -m natix_reality.weights [--torch_home DIR] [--skip_hf]
+
+* `TORCH_HOME` (default `~/.cache/torch`): the SALAD checkpoint and the DINOv2 weights the loop closure of the
+  visual odometry needs, and the DINOv2 hub repository at the pinned commit (the loop closure loads the backbone
+  with `torch.hub.load("facebookresearch/dinov2", ...)`, which finds the repository in `hub/`).
+* `HF_HOME` (default `~/.cache/huggingface`): the Depth Anything 3 models of the visual odometry and of the
+  depth-based scale, from the Hugging Face hub.
+
+Downloaded files are verified against a SHA-256 checksum; files that are already present and valid are kept.
+Run it once on a machine with internet access; compute nodes may have none.
+"""
+import argparse
+import hashlib
+import os
+import subprocess
+import urllib.request
+from pathlib import Path
+
+from natix_reality.config import DEPTH_SCALE
+from natix_reality.ego.odometry.params import SlamParams
+
+DINOV2_REPO = "https://github.com/facebookresearch/dinov2.git"
+DINOV2_COMMIT = "7764ea0f912e53c92e82eb78a2a1631e92725fc8"
+
+# name in hub/checkpoints -> (url, sha256)
+CHECKPOINTS = {
+    "dino_salad.ckpt": (
+        "https://github.com/serizba/salad/releases/download/v1.0.0/dino_salad.ckpt",
+        "6b3f1720954293e83da6966c5cfcfc6713200d7fefadcca76fc51aeb80b3cada"),
+    "dinov2_vitb14_pretrain.pth": (
+        "https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_pretrain.pth",
+        "0b8b82f85de91b424aded121c7e1dcc2b7bc6d0adeea651bf73a13307fad8c73"),
+}
+HF_MODELS = (SlamParams.da3_checkpoint, DEPTH_SCALE.model)
+
+
+def sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def fetch_checkpoint(url: str, expected: str, dest: Path) -> None:
+    """Downloads `url` to `dest` unless `dest` already has the expected checksum."""
+    if dest.exists() and sha256(dest) == expected:
+        print(f"ok       {dest}")
+        return
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    print(f"download {url}")
+    urllib.request.urlretrieve(url, tmp)
+    if sha256(tmp) != expected:
+        tmp.unlink()
+        raise RuntimeError(f"checksum mismatch for {url}")
+    os.replace(tmp, dest)
+
+
+def fetch_dinov2(hub: Path) -> None:
+    """Checks out the pinned commit of the DINOv2 repository as `hub/facebookresearch_dinov2_main`."""
+    repo = hub / "facebookresearch_dinov2_main"
+    if (repo / ".git").exists():
+        head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True)
+        head = head.stdout.strip()
+        if head == DINOV2_COMMIT and (repo / "hubconf.py").exists():
+            print(f"ok       {repo}")
+            return
+    repo.mkdir(parents=True, exist_ok=True)
+    print(f"clone    {DINOV2_REPO} @ {DINOV2_COMMIT[:7]}")
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    subprocess.run(["git", "-C", str(repo), "fetch", "-q", "--depth", "1", DINOV2_REPO, DINOV2_COMMIT], check=True)
+    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-f", "FETCH_HEAD"], check=True)
+
+
+def fetch_hf(models) -> None:
+    from huggingface_hub import snapshot_download
+    for model in models:
+        print(f"download {model} (Hugging Face)")
+        snapshot_download(model)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--torch_home", default=os.environ.get("TORCH_HOME", str(Path.home() / ".cache" / "torch")))
+    ap.add_argument("--skip_hf", action="store_true", help="do not download the Depth Anything 3 models")
+    args = ap.parse_args()
+    hub = Path(args.torch_home) / "hub"
+    for name, (url, digest) in CHECKPOINTS.items():
+        fetch_checkpoint(url, digest, hub / "checkpoints" / name)
+    fetch_dinov2(hub)
+    if not args.skip_hf:
+        fetch_hf(HF_MODELS)
+
+
+if __name__ == "__main__":
+    main()

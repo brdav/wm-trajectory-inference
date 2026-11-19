@@ -66,7 +66,7 @@ class TestAdjudicate:
 def row(route, scale_reason=None, verdict=None, adjudication=None, source=None, reason=None, status=None,
         slam_reason=None):
     return {
-        "clip_id": "x.mp4", "ok": True,
+        "video_path": "x.mp4", "ok": True,
         "qc": dict(route=route, scale_reason=scale_reason, slam_reason=slam_reason),
         "metric_scale": dict(source=source, reason=reason, status=status),
         "scale_check": dict(verdict=verdict, adjudication=adjudication),
@@ -138,7 +138,7 @@ class TestMetricScaleEntry:
 
 class TestUpdateRow:
     def base(self):
-        return {"clip_id": "x.mp4", "ok": True}
+        return {"video_path": "x.mp4", "ok": True}
 
     def test_qc_rejects_gps_scale(self):
         r = self.base()
@@ -154,7 +154,7 @@ class TestUpdateRow:
         assert cat == "gps_fusion" and (r["pose_source"], r["pose_source_reason"]) == ("fused", "gps_fusion")
 
     def test_row_without_qc_gets_no_pose_source(self):
-        r = {"clip_id": "x.mp4", "ok": True}  # a run record without QC row
+        r = {"video_path": "x.mp4", "ok": True}  # a run record without QC row
         U.update_row(r, None, "v1", None, None, None, False)
         assert "qc" not in r and "pose_source" not in r and r["metric_scale"]["status"] == "not_attempted"
 
@@ -163,7 +163,7 @@ class TestReleaseRow:
     DS = U.DATASET_ROOT
 
     def internal(self, source, reason, **extra):
-        r = {"clip_id": self.DS + "Austria/2025-08-22/s_1/16-44-49/FRONT_FOLDER/FRONT_x.mp4", "ok": True,
+        r = {"video_path": self.DS + "Austria/2025-08-22/s_1/16-44-49/FRONT_FOLDER/FRONT_x.mp4", "ok": True,
              "fixed_intrinsics": True, "pose_source": source, "pose_source_reason": reason,
              "qc": {"n_keyframes": 200, "fused_over_gps_len": 0.98, "fused_max_window_mps": 6.5},
              "metric_scale": {"source": "gps_fusion", "scale": 9.4},

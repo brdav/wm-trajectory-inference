@@ -16,7 +16,7 @@
 # the same command again.
 #
 #   sbatch slurm/aerial_fetch.sbatch
-#   REGIONS="Switzerland,Austria,United States_Nevada" LIMIT_SAMPLES=20 sbatch --partition=debug --time=00:30:00 \
+#   REGIONS="Switzerland,Austria,United States_Nevada" LIMIT_SEGMENTS=20 sbatch --partition=debug --time=00:30:00 \
 #          slurm/aerial_fetch.sbatch                # small test first (comma-separated regions, random subset of segments)
 #   DRY_RUN=1 bash slurm/aerial_fetch.sbatch      # print the process list (needs numpy and shapely in the shell)
 #
@@ -37,7 +37,7 @@ US_GROUPS="${US_GROUPS:-3}"
 EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
 [ -n "${PYLIBS:-}" ] && export PYTHONPATH="$PYLIBS${PYTHONPATH:+:$PYTHONPATH}"
 EXTRA=()
-[ -n "${LIMIT_SAMPLES:-}" ] && EXTRA+=(--limit-samples "$LIMIT_SAMPLES")
+[ -n "${LIMIT_SEGMENTS:-}" ] && EXTRA+=(--limit-segments "$LIMIT_SEGMENTS")
 
 LOGS="$AERIAL_ROOT/logs/fetch_${SLURM_JOB_ID:-local}"
 LIST=(python3 -m natix_reality.aerial.list_fetch_jobs --osm-data "$OSM_DATA" --us-groups "$US_GROUPS")

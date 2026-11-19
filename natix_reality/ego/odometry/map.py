@@ -1,6 +1,5 @@
 """Collection of submaps: retrieval of loop-closure candidates and export of poses and points."""
 import numpy as np
-import open3d as o3d
 import torch
 
 from natix_reality.ego.odometry.geometry import decompose_camera
@@ -116,10 +115,24 @@ class GraphMap:
             pcd = submap.get_points_in_world_frame(graph)
             pcd_all.append(pcd.reshape(-1, 3))
             colors_all.append(submap.get_points_colors())
-        pcd_all = np.concatenate(pcd_all, axis=0)
-        colors_all = np.concatenate(colors_all, axis=0)
-        if colors_all.max() > 1.0:
-            colors_all = colors_all / 255.0
-        pcd_all = o3d.geometry.PointCloud(o3d.utility.Vector3dVector(pcd_all))
-        pcd_all.colors = o3d.utility.Vector3dVector(colors_all)
-        o3d.io.write_point_cloud(file_name, pcd_all)
+        write_pcd(file_name, np.concatenate(pcd_all, axis=0), np.concatenate(colors_all, axis=0))
+
+
+def write_pcd(path, xyz, colors):
+    """Write a binary PCD file (fields x y z rgb, float32 each; the color is packed as 0x00RRGGBB).
+
+    xyz: (N, 3) positions; colors: (N, 3) in [0, 1], or in [0, 255] if the maximum exceeds 1."""
+    xyz = np.asarray(xyz, dtype=np.float32).reshape(-1, 3)
+    colors = np.asarray(colors, dtype=np.float64)
+    if colors.max() > 1.0:
+        colors = colors / 255.0
+    channels = np.clip(np.rint(colors * 255.0), 0, 255).astype(np.uint32)
+    rgb = (channels[:, 0] << 16) | (channels[:, 1] << 8) | channels[:, 2]
+    data = np.empty((len(xyz), 4), dtype=np.float32)
+    data[:, :3] = xyz
+    data[:, 3] = rgb.view(np.float32)
+    header = ("# .PCD v0.7 - Point Cloud Data file format\nVERSION 0.7\nFIELDS x y z rgb\nSIZE 4 4 4 4\nTYPE F F F F\n"
+              f"COUNT 1 1 1 1\nWIDTH {len(xyz)}\nHEIGHT 1\nVIEWPOINT 0 0 0 1 0 0 0\nPOINTS {len(xyz)}\nDATA binary\n")
+    with open(path, "wb") as f:
+        f.write(header.encode())
+        f.write(data.tobytes())

@@ -142,7 +142,7 @@ def session(tmp_path, monkeypatch):
 
 
 def routes_of(rows):
-    return {r["clip"]: r["route"] for r in rows}
+    return {r["recording"]: r["route"] for r in rows}
 
 
 class TestProcessZip:

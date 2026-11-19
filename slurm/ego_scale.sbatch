@@ -14,7 +14,7 @@
 #   sbatch slurm/ego_scale.sbatch
 #
 #   2. natix_reality.ego.quality               quality control: routes every recording (use_fused, needs_scale_check,
-#                                              needs_metric_scale, static, ego_failed) -> _pipeline/clip_qc.csv
+#                                              needs_metric_scale, static, ego_failed) -> _pipeline/qc.csv
 #   3. natix_reality.ego.depth_scale           depth-based scale for the recordings without a trusted GPS scale (GPU)
 #   4. natix_reality.ego.integrate_depth_scale merges the depth-based scales into the working result.npz of the zips
 #   5. natix_reality.ego.export                release format: $TRAJ_ROOT/release/recordings.jsonl + session zips
@@ -38,7 +38,7 @@ SELF="$REPO_DIR/slurm/ego_scale.sbatch"
 MAX_RESUBMITS=20
 source "$REPO_DIR/slurm/common.sh"
 WORK_DIR="${WORK_DIR:-${SCRATCH:-/tmp}/ego_depth_scale_work}"
-QC_CSV="$PIPELINE_DIR/clip_qc.csv"
+QC_CSV="$PIPELINE_DIR/qc.csv"
 EXTRA_ARGS="${EXTRA_ARGS:-}"
 RUN="srun --environment=$EDF_ENV python3 -u -m"
 mkdir -p "$WORK_DIR"

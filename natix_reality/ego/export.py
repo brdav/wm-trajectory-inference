@@ -48,10 +48,10 @@ INTEGRATION_LOG = f"{PIPELINE_DIR}/integration_log.jsonl"
 FUSED_STATUSES = {"ok", "no_route_match"}
 
 
-def split_recording_id(clip_id):
+def split_recording_id(video_path):
     """Recording id -> (session, path of the recording's result.npz inside the session zip), (None, None) if the id is
     not under the dataset root."""
-    rel = clip_id[len(DATASET_ROOT):-len(".mp4")] if clip_id.startswith(DATASET_ROOT) else None
+    rel = video_path[len(DATASET_ROOT):-len(".mp4")] if video_path.startswith(DATASET_ROOT) else None
     if rel is None:
         return None, None
     parts = rel.split("/")
@@ -91,19 +91,19 @@ def gps_scales_for_session(args):
 
 
 def latest_by_recording(path):
-    """{recording id: latest record} of a jsonl log whose records carry `clip_id`."""
+    """{recording id: latest record} of a jsonl log whose records carry `video_path`."""
     latest = {}
     with open(path) as f:
         for line in f:
             if line.strip():
                 r = json.loads(line)
-                latest[r["clip_id"]] = r
+                latest[r["video_path"]] = r
     return latest
 
 
 def load_qc(path):
-    """{recording id: QC dict} from the CSV of natix_reality.ego.quality (column `clip`: path relative to the dataset
-    root)."""
+    """{recording id: QC dict} from the CSV of natix_reality.ego.quality (column `recording`: path relative to the
+    dataset root)."""
     def val(k, v):
         if v in ("", None):
             return None
@@ -122,7 +122,7 @@ def load_qc(path):
     qc = {}
     with open(path, newline="") as f:
         for row in csv.DictReader(f):
-            qc[DATASET_ROOT + row["clip"]] = {k: val(k, row.get(k)) for k in keys}
+            qc[DATASET_ROOT + row["recording"]] = {k: val(k, row.get(k)) for k in keys}
     return qc
 
 
@@ -142,7 +142,7 @@ def integration_status(log_path):
                 for inner, why in r.get("skipped", {}).items():
                     if why == "mismatch":
                         status[video_of(inner)] = {"state": "mismatch"}
-                for inner in r.get("updated_inner", []):
+                for inner in r.get("updated_members", []):
                     status[video_of(inner)] = {"state": "integrated",
                                                "transferred": r.get("transferred", {}).get(inner)}
     return status
@@ -232,7 +232,7 @@ def metric_depth_entry(r):
     if r.get("ok"):
         return {"source": "metric_depth", "scale": r["scale"], "scale_p25": r["scale_p25"],
                 "scale_p75": r["scale_p75"], "scale_rel_iqr": r["scale_rel_iqr"],
-                "n_frames_used": r["n_frames_used"], "model": "depth-anything/DA3METRIC-LARGE"}
+                "n_frames_used": r["n_frames_used"], "model": DEPTH_SCALE.model}
     err = (r.get("error") or "").strip().splitlines()
     text = err[-1][:200] if err else ""
     reason = ("no_calibration" if "no_calibration" in text else
@@ -307,9 +307,9 @@ def compute_gps_scales(rows, traj_root, workers, limit_sessions):
     for r in rows:
         status = (r.get("gps_fusion") or {}).get("status")
         if r.get("ok") and status in FUSED_STATUSES:
-            session, inner = split_recording_id(r["clip_id"])
+            session, inner = split_recording_id(r["video_path"])
             if session:
-                by_session[session].append((r["clip_id"], inner))
+                by_session[session].append((r["video_path"], inner))
     sessions = sorted(by_session)[:limit_sessions]
     print(f"{len(rows)} rows; computing GPS scale for {sum(len(by_session[s]) for s in sessions)} recordings "
           f"in {len(sessions)} session zips...", flush=True)
@@ -326,9 +326,9 @@ def compute_gps_scales(rows, traj_root, workers, limit_sessions):
 STATUS_OF_SOURCE = {"fused": "placed", "metric": "scaled", "static": "static", "none": "failed"}
 
 
-def recording_path(clip_id):
+def recording_path(video_path):
     """Path of the recording's video relative to the dataset root."""
-    return clip_id[len(DATASET_ROOT):] if clip_id.startswith(DATASET_ROOT) else clip_id
+    return video_path[len(DATASET_ROOT):] if video_path.startswith(DATASET_ROOT) else video_path
 
 
 def release_row(r):
@@ -344,7 +344,7 @@ def release_row(r):
     mm_mean = fusion.get("map_match_error_mean_m") if placed else None
     region = fusion.get("region_used") if placed else None
     return {
-        "recording": recording_path(r["clip_id"]),
+        "recording": recording_path(r["video_path"]),
         "status": status,
         "failure_reason": reason if status == "failed" else None,
         "scale": scale,
@@ -379,10 +379,10 @@ def release_npz_fields(work, status, utm_epsg):
     return out
 
 
-def utm_epsg_of(clip_id):
+def utm_epsg_of(video_path):
     """EPSG code of the UTM zone the poses of a placed recording are in (from the GPS log next to the video)."""
     from natix_reality.ego.gps_osm.gps import load_gps_fixes
-    return load_gps_fixes(str(Path(clip_id).with_suffix(".csv")))["utm_crs"].to_epsg()
+    return load_gps_fixes(str(Path(video_path).with_suffix(".csv")))["utm_crs"].to_epsg()
 
 
 def export_session(args):
@@ -432,7 +432,7 @@ def main():
     ap.add_argument("--metric_manifest", default=METRIC_MANIFEST)
     ap.add_argument("--integration_log", default=INTEGRATION_LOG,
                     help="log of integrate_depth_scale; recordings it skipped as 'mismatch' get no depth scale")
-    ap.add_argument("--qc_csv", default=f"{PIPELINE_DIR}/clip_qc.csv", help="output of natix_reality.ego.quality")
+    ap.add_argument("--qc_csv", default=f"{PIPELINE_DIR}/qc.csv", help="output of natix_reality.ego.quality")
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--limit_sessions", type=int, default=None, help="testing: export only the first N sessions")
     ap.add_argument("--dry_run", action="store_true", help="print the summary; write nothing")
@@ -451,22 +451,22 @@ def main():
     gps_scale = compute_gps_scales(rows, args.traj_root, args.workers, args.limit_sessions)
 
     sources = Counter(
-        update_row(r, qc.get(r["clip_id"]), qc_cfg.get("qc_version"), gps_scale.get(r["clip_id"]),
-                   metric.get(r["clip_id"]), integ.get(r["clip_id"]), r["clip_id"] in mismatched)
+        update_row(r, qc.get(r["video_path"]), qc_cfg.get("qc_version"), gps_scale.get(r["video_path"]),
+                   metric.get(r["video_path"]), integ.get(r["video_path"]), r["video_path"] in mismatched)
         for r in rows)
     print("scale sources:", dict(sources))
     out_rows = [release_row(r) for r in rows]
-    status_of = {r["clip_id"]: o["status"] for r, o in zip(rows, out_rows)}
+    status_of = {r["video_path"]: o["status"] for r, o in zip(rows, out_rows)}
     print("status counts:", dict(Counter(o["status"] for o in out_rows)))
     if args.dry_run:
         return
 
     by_session = defaultdict(list)
     for r in rows:
-        if status_of[r["clip_id"]] in ("placed", "scaled"):
-            session, inner = split_recording_id(r["clip_id"])
+        if status_of[r["video_path"]] in ("placed", "scaled"):
+            session, inner = split_recording_id(r["video_path"])
             if session:
-                by_session[session].append((r["clip_id"], inner, status_of[r["clip_id"]]))
+                by_session[session].append((r["video_path"], inner, status_of[r["video_path"]]))
     sessions = sorted(by_session)[:args.limit_sessions]
     errors = {}
     with ProcessPoolExecutor(args.workers) as pool:
@@ -474,9 +474,9 @@ def main():
         for res in pool.map(export_session, jobs, chunksize=4):
             errors.update(res)
     for o, r in zip(out_rows, rows):
-        if r["clip_id"] in errors:
+        if r["video_path"] in errors:
             o["status"], o["failure_reason"], o["scale"], o["scale_source"] = "failed", "export_error", None, None
-            print(f"export error for {o['recording']}: {errors[r['clip_id']]}", file=sys.stderr)
+            print(f"export error for {o['recording']}: {errors[r['video_path']]}", file=sys.stderr)
     root = Path(args.release_root)
     root.mkdir(parents=True, exist_ok=True)
     write_jsonl(sorted(out_rows, key=lambda o: o["recording"]), root / "recordings.jsonl")

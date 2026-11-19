@@ -25,8 +25,8 @@
 #                   packed session are merged into its zip by the packing step.
 # Next:             sbatch slurm/ego_scale.sbatch
 #
-# TRAJ_ROOT, DATASET_ROOT and SAMPLE_MANIFEST can be overridden from the environment, e.g. to try a few recordings:
-#   sbatch --export=ALL,TRAJ_ROOT=$SCRATCH/out,SAMPLE_MANIFEST=$SCRATCH/small.parquet slurm/ego_trajectory.sbatch
+# TRAJ_ROOT, DATASET_ROOT and SEGMENT_MANIFEST can be overridden from the environment, e.g. to try a few recordings:
+#   sbatch --export=ALL,TRAJ_ROOT=$SCRATCH/out,SEGMENT_MANIFEST=$SCRATCH/small.parquet slurm/ego_trajectory.sbatch
 # With 4 workers per GPU, host RAM and GPU memory of a node are the limit; do not raise it without a test run.
 
 set -uo pipefail
@@ -36,14 +36,14 @@ SELF="$REPO_DIR/slurm/ego_trajectory.sbatch"
 MAX_RESUBMITS=40
 source "$REPO_DIR/slurm/common.sh"
 DATASET_ROOT="${DATASET_ROOT:-/capstor/store/cscs/swissai/ab036/datasets/natix}"
-SAMPLE_MANIFEST="${SAMPLE_MANIFEST:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/manifest/samples_24fps.parquet}"
+SEGMENT_MANIFEST="${SEGMENT_MANIFEST:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/manifest/samples_24fps.parquet}"
 
 echo "=== $(date -Iseconds) job $SLURM_JOB_ID starting on $SLURMD_NODENAME ==="
 
 srun --environment="$EDF_ENV" python3 -u -m natix_reality.ego.batch \
     --dataset_root "$DATASET_ROOT" \
     --out_root "$TRAJ_ROOT" \
-    --sample_manifest "$SAMPLE_MANIFEST" \
+    --segment_manifest "$SEGMENT_MANIFEST" \
     --fps 10 \
     --num_gpus 4 \
     --workers_per_gpu 4 &
@@ -61,7 +61,7 @@ if [ "$EXIT_CODE" -eq 0 ]; then
     srun --environment="$EDF_ENV" python3 -u -m natix_reality.ego.pack_sessions \
         --dataset_root "$DATASET_ROOT" \
         --out_root "$TRAJ_ROOT" \
-        --sample_manifest "$SAMPLE_MANIFEST" \
+        --segment_manifest "$SEGMENT_MANIFEST" \
         --min_age_days 0 || { echo "packing failed; the output is intact, rerun natix_reality.ego.pack_sessions" >&2; exit 1; }
     echo "=== $(date -Iseconds) done. Next: sbatch slurm/ego_scale.sbatch"
     exit 0

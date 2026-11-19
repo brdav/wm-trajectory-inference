@@ -1,0 +1,73 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "natix-reality"
+version = "1.0.0"
+description = "Processing code of NATIX-Reality: ego trajectories, map images, road-topology descriptions and aerial images for driving videos."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
+
+# What the map images, road-topology descriptions, aerial images, quality control and export need.
+dependencies = [
+    "numpy",
+    "scipy",
+    "pandas",
+    "pyarrow",
+    "pyproj",
+    "shapely",
+    "requests",
+    "tqdm",
+    "osmium",
+    "rasterio",
+]
+
+[project.optional-dependencies]
+# Ego trajectory: visual odometry, depth-based scale. Needs a CUDA PyTorch (extra "torch") and OpenCV (extra "opencv";
+# the container builds OpenCV with CUDA for the optical-flow keyframe selection instead).
+slam = [
+    "gtsam-develop",
+    "vggt @ git+https://github.com/MIT-SPARK/VGGT_SPARK.git@6e6e16107b88e8e76c751826af10d4295d87ecd2",
+    "salad @ git+https://github.com/Dominic101/salad.git@33ca9c0ca1e10cbb21efc0d6a5fcb6d45688e42d",
+    # Depth Anything 3 pulls in pycolmap, which has no aarch64 wheel; the Dockerfile installs it without
+    # dependencies there and adds a placeholder pycolmap (the COLMAP export is not used).
+    "depth-anything-3==0.1.1; platform_machine != 'aarch64'",
+    "pillow",
+    "huggingface_hub",
+    "einops",
+    "safetensors",
+    "pytorch-metric-learning",
+    "pytorch-lightning",
+    "termcolor",
+    "omegaconf",
+    "trimesh",
+    "matplotlib",
+    "lz4",
+    # imported by depth_anything_3 (moviepy 2 removed `moviepy.editor`)
+    "moviepy==1.0.3",
+    "evo",
+    "e3nn",
+    "typer",
+    "fastapi",
+    "uvicorn",
+    "addict",
+]
+torch = ["torch", "torchvision"]
+opencv = ["opencv-python-headless"]
+dev = ["pytest", "ruff"]
+
+[tool.setuptools.packages.find]
+include = ["natix_reality*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I"]

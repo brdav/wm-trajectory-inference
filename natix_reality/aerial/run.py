@@ -43,7 +43,7 @@ from natix_reality.aerial.sources import sources_of
 from natix_reality.config import AERIAL_IMAGES
 
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-KEYS = ("image", "sample_id", "sample_index", "recording", "lat", "lon", "heading_deg", "region")   # of a map record
+KEYS = ("image", "segment_id", "segment_index", "recording", "lat", "lon", "heading_deg", "region")   # of a map record
 _state = {}
 
 
@@ -95,18 +95,18 @@ def _render_into(zp_part, recs):
             _, _, stem = split_entry(rec["image"])
             r = _renderer(rec["region"])
             if r is None:
-                unavailable.append(dict(osm_image=rec["image"], sample_id=rec["sample_id"], region=rec["region"],
+                unavailable.append(dict(osm_image=rec["image"], segment_id=rec["segment_id"], region=rec["region"],
                                         reason="no_source"))
                 continue
             img, missing, names = r.render(rec["lat"], rec["lon"], rec["heading_deg"])
             if missing > _state["max_missing"]:
-                unavailable.append(dict(osm_image=rec["image"], sample_id=rec["sample_id"], region=rec["region"],
+                unavailable.append(dict(osm_image=rec["image"], segment_id=rec["segment_id"], region=rec["region"],
                                         reason="no_imagery", missing=round(missing, 3)))
                 continue
             name = stem + _state["ext"]
             zf.writestr(name, _encode(img))
-            index.append(dict(image=name, osm_image=rec["image"], sample_id=rec["sample_id"],
-                              sample_index=rec["sample_index"], recording=rec["recording"], lat=rec["lat"],
+            index.append(dict(image=name, osm_image=rec["image"], segment_id=rec["segment_id"],
+                              segment_index=rec["segment_index"], recording=rec["recording"], lat=rec["lat"],
                               lon=rec["lon"], heading_deg=rec["heading_deg"], region=rec["region"], sources=names,
                               missing=round(missing, 3)))
             srcs.update(names)

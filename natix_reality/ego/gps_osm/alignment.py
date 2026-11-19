@@ -448,7 +448,7 @@ def align_trajectory_to_roads(rotations, translations, frame_ids, extraction_fps
         raise ValueError(
             f"implausible GPS-derived scale ({scale:.1f}x) from {len(matches)} matched "
             f"keyframe(s): implies a trajectory radius of {traj_radius_m:.0f}m within a "
-            f"{video_duration_s:.1f}s clip (~{implied_speed_mps:.1f} m/s average, vs. the "
+            f"{video_duration_s:.1f}s recording (~{implied_speed_mps:.1f} m/s average, vs. the "
             f"{max_plausible_speed_mps:.0f} m/s plausibility bound) -- refusing to map-match."
         )
 

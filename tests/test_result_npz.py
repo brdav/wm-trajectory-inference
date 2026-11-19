@@ -50,3 +50,14 @@ def test_metric_scale_fields_added_by_integration(tmp_path):
     r = load_result_npz(tmp_path / "r.npz")
     assert r["metric_scale"] == 1.7 and r["metric_scale_info"] == {"n_frames_used": 9}
     np.testing.assert_allclose(r["metric_poses"], poses)
+
+
+def test_point_cloud_round_trip(tmp_path):
+    """The PCD written for the depth-based scale is read back by the depth-scale stage."""
+    from natix_reality.ego.depth_scale import read_pcd_xyz
+    from natix_reality.ego.odometry.map import write_pcd
+
+    xyz = np.random.default_rng(0).normal(size=(50, 3)) * 10
+    write_pcd(tmp_path / "p.pcd", xyz, np.full((50, 3), 0.5))
+    np.testing.assert_array_equal(read_pcd_xyz(tmp_path / "p.pcd", 1), xyz.astype(np.float32))
+    np.testing.assert_array_equal(read_pcd_xyz(tmp_path / "p.pcd", 3), xyz.astype(np.float32)[::3])

@@ -7,8 +7,8 @@ import os
 
 DATASET_ROOT = os.environ.get("DATASET_ROOT", "/capstor/store/cscs/swissai/ab036/datasets/natix")
 TRAJ_ROOT = os.environ.get("TRAJ_ROOT", "/capstor/store/cscs/swissai/ab036/processed_datasets/natix/trajectories")
-SAMPLE_MANIFEST = os.environ.get(
-    "SAMPLE_MANIFEST", "/capstor/store/cscs/swissai/ab036/processed_datasets/natix/manifest/samples_24fps.parquet")
+SEGMENT_MANIFEST = os.environ.get(
+    "SEGMENT_MANIFEST", "/capstor/store/cscs/swissai/ab036/processed_datasets/natix/manifest/samples_24fps.parquet")
 
 # records of the post-processing stages (quality-control csv, depth-scale manifest, integration log, logs)
 PIPELINE_DIR = os.path.join(TRAJ_ROOT, "_pipeline")

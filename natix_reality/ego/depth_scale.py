@@ -64,7 +64,8 @@ def candidate_recordings(args):
         for row in csv.DictReader(f):
             if row["route"] in ("needs_metric_scale", "needs_scale_check") and (
                     args.force or row.get("has_metric_scale") != "True"):
-                yield f"{args.dataset_root.rstrip('/')}/{row['clip']}", row.get("scale_reason") or "needs_metric_scale"
+                yield (f"{args.dataset_root.rstrip('/')}/{row['recording']}",
+                       row.get("scale_reason") or "needs_metric_scale")
 
 
 def integration_state(pipeline_dir, dataset_root):
@@ -85,7 +86,7 @@ def integration_state(pipeline_dir, dataset_root):
                     if why == "mismatch":
                         refused.add(video_of(inner))
                         integrated.discard(video_of(inner))
-                for inner in r.get("updated_inner", []):
+                for inner in r.get("updated_members", []):
                     integrated.add(video_of(inner))
                     refused.discard(video_of(inner))
     return integrated, refused
@@ -102,7 +103,7 @@ def select_recordings(args):
     prev_manifest = pipeline_dir / MANIFEST_NAME
     if prev_manifest.exists() and not args.retry_failed:
         with open(prev_manifest) as f:
-            failed = {json.loads(line)["clip_id"] for line in f if line.strip() and not json.loads(line).get("ok")}
+            failed = {json.loads(line)["video_path"] for line in f if line.strip() and not json.loads(line).get("ok")}
     integrated, refused = integration_state(pipeline_dir, dataset_root)
     if not args.retry_failed:
         failed |= refused
@@ -220,7 +221,7 @@ def worker(gpu_id, cfg, job_q, res_q):
             break
         t0 = time.time()
         work_dir = Path(cfg["scratch_dir"]) / "work" / job["rel"]
-        res = {"clip_id": job["video_path"], "gpu": gpu_id, "prev_status": job["status"]}
+        res = {"video_path": job["video_path"], "gpu": gpu_id}
         try:
             video = Path(job["video_path"])
             rec = {
@@ -260,7 +261,7 @@ def worker(gpu_id, cfg, job_q, res_q):
             np.savez(tmp, frame_ids=frame_ids, slam_poses=slam_poses, metric_poses=metric_poses,
                      extraction_fps=z["extraction_fps"], video=np.asarray(str(video)),
                      scale=np.asarray(stats["scale"]), per_frame_scale=per_frame,
-                     stats_json=np.asarray(json.dumps(stats)), prev_gps_status=np.asarray(job["status"]))
+                     stats_json=np.asarray(json.dumps(stats)))
             os.replace(tmp, final_dir / "metric_scale.npz")
             res.update(ok=True, **stats)
         except Exception:
@@ -278,7 +279,7 @@ def main():
     ap.add_argument("--work_dir", default=DEFAULT_WORK_DIR,
                     help="Transient per-recording metric_scale.npz files that integrate_depth_scale merges into "
                          "result.npz; safe to delete once integrated")
-    ap.add_argument("--qc_csv", default=f"{PIPELINE_DIR}/clip_qc.csv", help="Output of natix_reality.ego.quality")
+    ap.add_argument("--qc_csv", default=f"{PIPELINE_DIR}/qc.csv", help="Output of natix_reality.ego.quality")
     ap.add_argument("--dataset_root", default=DATASET_ROOT)
     ap.add_argument("--countries", nargs="*", default=None)
     ap.add_argument("--limit", type=int, default=None, help="Only the first N selected recordings (testing)")
@@ -295,7 +296,7 @@ def main():
     ap.add_argument("--fps", type=float, default=10.0, help="Must match the fps of the batch run")
     ap.add_argument("--n_frames", type=int, default=50, help="Keyframes per recording to compare depth on")
     ap.add_argument("--pcd_stride", type=int, default=3, help="Use every Nth point of the dense cloud")
-    ap.add_argument("--metric_checkpoint", default="depth-anything/DA3METRIC-LARGE")
+    ap.add_argument("--metric_checkpoint", default=DEPTH_SCALE.model)
     ap.add_argument("--scratch_dir", default="/dev/shm/natix_reality_depth_scale",
                     help="Node-local scratch for frames and the temporary dense point cloud (~0.5 GB per recording)")
     args = ap.parse_args()
@@ -340,7 +341,7 @@ def main():
             mf.write(json.dumps(res) + "\n")
             mf.flush()
             tag = f"scale={res['scale']:.2f}" if res["ok"] else "FAIL"
-            print(f"[{done}/{len(jobs)}] {tag} gpu{res['gpu']} {res['seconds']:.0f}s {res['clip_id']}", flush=True)
+            print(f"[{done}/{len(jobs)}] {tag} gpu{res['gpu']} {res['seconds']:.0f}s {res['video_path']}", flush=True)
             if not res["ok"]:
                 print(res["error"], file=sys.stderr, flush=True)
     for w in workers:

@@ -34,7 +34,7 @@ The map data must be prepared (`python -m natix_reality.map_images.renderer prep
 _regions.json). Segments whose position has no prepared data are counted and skipped.
 
   python -m natix_reality.map_images.run --osm-data <prepared root> --out <dir> --path predicted \\
-      --countries Switzerland --limit-clips 50 --workers 16
+      --countries Switzerland --limit-recordings 50 --workers 16
 """
 from __future__ import annotations
 
@@ -49,7 +49,6 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import pyarrow.parquet as pq
 import shapely
 from pyproj import CRS, Transformer
 from scipy.interpolate import PchipInterpolator
@@ -57,10 +56,10 @@ from shapely import wkt
 
 from natix_reality.config import MAP_IMAGES
 from natix_reality.map_images.renderer import MapRenderer
-from natix_reality.paths import DATASET_ROOT, RELEASE_ROOT
-from natix_reality.paths import SAMPLE_MANIFEST as SEGMENT_MANIFEST
+from natix_reality.paths import DATASET_ROOT, RELEASE_ROOT, SEGMENT_MANIFEST
 from natix_reality.road_topology import describe
 from natix_reality.road_topology.places import PlaceIndex, load_roundabout_ids
+from natix_reality.segments import read_segments
 
 TICKS_PER_S = 10  # path points per second; one marker dot per second
 IMAGE_EXT = ".webp"
@@ -209,14 +208,14 @@ def process_recording(row, segments, opts, files, texts):
         if opts["gate_mean"] > 0:
             if not ego.route_ok:
                 skipped["unplottable_no_route"] += 1
-                unplottable.append(dict(recording=row["recording"], sample_id=seg["sample_id"], t0_s=round(t0, 2),
+                unplottable.append(dict(recording=row["recording"], segment_id=seg["segment_id"], t0_s=round(t0, 2),
                                         reason="no_usable_route"))
                 continue
             d = np.hypot(*(ego.predicted(tau) - ego.map_matched(tau)).T)
             err_mean, err_max = float(d.mean()), float(d.max())
             if err_mean > opts["gate_mean"] or err_max > opts["gate_max"]:
                 skipped["unplottable_snippet_error"] += 1
-                unplottable.append(dict(recording=row["recording"], sample_id=seg["sample_id"], t0_s=round(t0, 2),
+                unplottable.append(dict(recording=row["recording"], segment_id=seg["segment_id"], t0_s=round(t0, 2),
                                         reason="snippet_error", err_mean_m=round(err_mean, 2),
                                         err_max_m=round(err_max, 2)))
                 continue
@@ -233,7 +232,7 @@ def process_recording(row, segments, opts, files, texts):
         if heading is None:
             skipped["no_heading"] += 1
             continue
-        name = f"{time_dir}_s{int(seg['sample_index']):04d}"     # entry names inside the session zip
+        name = f"{time_dir}_s{int(seg['segment_index']):04d}"     # entry names inside the session zip
         lon0, lat0 = ego.to_ll.transform(*path[0])
         length = float(np.hypot(*np.diff(path, axis=0).T).sum())
         ll = np.column_stack(ego.to_ll.transform(path[:, 0], path[:, 1]))
@@ -252,10 +251,11 @@ def process_recording(row, segments, opts, files, texts):
         if route is not None:
             captions = dict(caption=describe.caption(route),
                             caption_no_motion=describe.caption(route, ego_motion=False))
-            texts.append(dict(name=name + IMAGE_EXT, sample_id=seg["sample_id"], **captions, **route))
+            texts.append(dict(name=name + IMAGE_EXT, segment_id=seg["segment_id"], **captions, **route))
         records.append(dict(
-            image=f"{session_rel}.zip::{name}{IMAGE_EXT}", recording=row["recording"], sample_id=seg["sample_id"],
-            sample_index=int(seg["sample_index"]), start_frame=int(seg["start_frame"]), t0_s=round(t0, 2), path=option,
+            image=f"{session_rel}.zip::{name}{IMAGE_EXT}", recording=row["recording"], segment_id=seg["segment_id"],
+            segment_index=int(seg["segment_index"]), start_frame=int(seg["start_frame"]), t0_s=round(t0, 2),
+            path=option,
             lat=lat0, lon=lon0, heading_deg=round(heading, 2), region=o["country"],
             drive_side=o["drive_side"], path_length_m=round(length, 1),
             mean_speed_kmh=round(length / hz * 3.6, 1), path_drawn=trajectory is not None,
@@ -314,7 +314,7 @@ def process_session(job):
 # Selection of the work and command line
 # --------------------------------------------------------------------------------------
 def _select_recordings(a):
-    """Placed recordings (restricted by --countries), in a stable hash order, cut to --limit-clips."""
+    """Placed recordings (restricted by --countries), in a stable hash order, cut to --limit-recordings."""
     rows = [json.loads(line) for line in open(a.recordings)]
     rows = [r for r in rows if r["status"] == "placed"]
     if a.countries:
@@ -322,19 +322,17 @@ def _select_recordings(a):
         rows = [r for r in rows if r["recording"].startswith(prefixes)]
     # a hash order instead of a shuffle: the selection does not change when other recordings are added
     rows.sort(key=lambda r: hashlib.sha1(f"{a.seed}:{r['recording']}".encode()).hexdigest())
-    return rows[:a.limit_clips] if a.limit_clips else rows
+    return rows[:a.limit_recordings] if a.limit_recordings else rows
 
 
 def _segments_by_recording(a, recordings):
     """{recording path: [segment dicts]} from the segment manifest, for the given recordings."""
-    cols = ["sample_id", "source_video_path", "sample_index", "start_frame", "start_s"]
-    t = pq.read_table(a.samples, columns=cols)
     wanted = {r["recording"] for r in recordings}
     by = collections.defaultdict(list)
-    for sid, vp, si, sf, ss in zip(*(t[c].to_pylist() for c in cols)):
-        rec = vp.replace(a.dataset_root.rstrip("/") + "/", "", 1)
+    for seg in read_segments(a.segments):
+        rec = seg["video"].replace(a.dataset_root.rstrip("/") + "/", "", 1)
         if rec in wanted:
-            by[rec].append(dict(sample_id=sid, sample_index=si, start_frame=sf, start_s=ss))
+            by[rec].append({k: v for k, v in seg.items() if k != "video"})
     return by
 
 
@@ -345,20 +343,20 @@ def main():
     ap.add_argument("--path", choices=["map_matched", "predicted"], default="predicted")
     ap.add_argument("--recordings", default=f"{RELEASE_ROOT}/recordings.jsonl",
                     help="recordings.jsonl of the ego-trajectory export (only the placed recordings are used)")
-    ap.add_argument("--samples", default=SEGMENT_MANIFEST,
+    ap.add_argument("--segments", default=SEGMENT_MANIFEST,
                     help="segment manifest: one row per 5 s segment; the map is drawn at each row's start frame")
     ap.add_argument("--dataset-root", default=DATASET_ROOT)
     ap.add_argument("--release-root", default=RELEASE_ROOT, help="folder with the release session zips")
     ap.add_argument("--countries", nargs="*", help="e.g. Switzerland Japan 'United States'")
-    ap.add_argument("--limit-clips", type=int, help="process only the first N recordings (in seeded hash order)")
-    ap.add_argument("--seed", type=int, default=0, help="seed of the stable recording order used by --limit-clips")
+    ap.add_argument("--limit-recordings", type=int, help="process only the first N recordings (in seeded hash order)")
+    ap.add_argument("--seed", type=int, default=0, help="seed of the stable recording order used by --limit-recordings")
     ap.add_argument("--max-snippet-error-m", type=float, default=MAP_IMAGES.max_mean_deviation_m,
                     help="mean estimated-vs-map-matched distance over the drawn 5 s above which a segment is skipped "
                          "(<= 0 disables the gate)")
     ap.add_argument("--max-snippet-max-error-m", type=float, default=MAP_IMAGES.max_max_deviation_m,
                     help="same, for the maximum distance")
     ap.add_argument("--horizon", type=float, default=MAP_IMAGES.horizon_s, help="seconds of path")
-    ap.add_argument("--max-per-clip", type=int, default=100, help="maximum number of images per recording")
+    ap.add_argument("--max-per-recording", type=int, default=100, help="maximum number of images per recording")
     ap.add_argument("--res", type=float, default=MAP_IMAGES.resolution_m_per_px, help="map resolution in m/pixel")
     ap.add_argument("--workers", type=int, default=8, help="worker processes (each loads its own MapRenderer)")
     ap.add_argument("--places", help="places parquet of road_topology.places for the city in the text "
@@ -381,7 +379,7 @@ def main():
     rows = _select_recordings(a)
     by = _segments_by_recording(a, rows)
     n_segments = sum(len(v) for v in by.values())
-    print(f"{len(rows)} recordings selected -> {n_segments} segments in {a.samples}; path={a.path}; "
+    print(f"{len(rows)} recordings selected -> {n_segments} segments in {a.segments}; path={a.path}; "
           f"horizon={a.horizon}s", flush=True)
 
     def lookup(flag, name):
@@ -396,12 +394,12 @@ def main():
     if not a.no_text and not a.text_only:
         text_out.mkdir(parents=True, exist_ok=True)
     opts = dict(text_out=str(text_out), path=a.path, out=a.out, release_root=a.release_root, horizon=a.horizon,
-                gate_mean=a.max_snippet_error_m, gate_max=a.max_snippet_max_error_m, max_per_recording=a.max_per_clip,
-                text=not a.no_text, text_only=a.text_only)
+                gate_mean=a.max_snippet_error_m, gate_max=a.max_snippet_max_error_m,
+                max_per_recording=a.max_per_recording, text=not a.no_text, text_only=a.text_only)
     # one job per session: all selected recordings of a session together (one zip per session)
     by_session = collections.defaultdict(list)
     for r in rows:
-        segments = sorted(by.get(r["recording"], []), key=lambda x: x["sample_index"])
+        segments = sorted(by.get(r["recording"], []), key=lambda x: x["segment_index"])
         if segments:
             by_session[recording_files(r["recording"])[0]].append((r, segments))
     si, sn = (int(v) for v in a.shard.split("/"))

@@ -48,7 +48,7 @@ from natix_reality.ego.odometry.params import SlamParams  # noqa: E402
 from natix_reality.ego.session_pack import session_zip_path  # noqa: E402
 from natix_reality.ego.undistort import session_cache_dir  # noqa: E402
 from natix_reality.osm.regions import region_candidates  # noqa: E402
-from natix_reality.paths import DATASET_ROOT, SAMPLE_MANIFEST, TRAJ_ROOT, runs_manifest  # noqa: E402
+from natix_reality.paths import DATASET_ROOT, SEGMENT_MANIFEST, TRAJ_ROOT, runs_manifest  # noqa: E402
 from natix_reality.segments import source_videos  # noqa: E402
 
 _WORKER_THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
@@ -58,7 +58,7 @@ _WORKER_THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREA
 # -- which recordings to process ------------------------------------------------------------------
 
 def _processed_recording_ids(out_root):
-    """Source-video paths with an ok row in the run log (rows keep the key `clip_id`)."""
+    """Source-video paths with an ok row in the run log (rows keep the key `video_path`)."""
     done = set()
     path = Path(runs_manifest(out_root))
     if path.exists():
@@ -69,7 +69,7 @@ def _processed_recording_ids(out_root):
                 except ValueError:
                     continue
                 if row.get("ok") is True:
-                    done.add(row["clip_id"])
+                    done.add(row["video_path"])
     return done
 
 
@@ -90,7 +90,7 @@ def _result_in_session_zip(out_dir):
 
 
 def recordings_to_process(dataset_root, out_root, scratch_dir, countries, limit, force=False,
-                          osm_extracts_dir=None, sample_manifest=SAMPLE_MANIFEST):
+                          osm_extracts_dir=None, segment_manifest=SEGMENT_MANIFEST):
     """Yield one job dict per manifest recording that is not processed yet (a generator, so extraction starts
     on the first one right away). `force` reprocesses everything; `limit` stops after that many recordings.
 
@@ -98,9 +98,9 @@ def recordings_to_process(dataset_root, out_root, scratch_dir, countries, limit,
     hundreds of small files per recording there would exhaust its inode budget.
     """
     dataset_root, out_root = Path(dataset_root), Path(out_root)
-    videos = source_videos(sample_manifest, countries)
+    videos = source_videos(segment_manifest, countries)
     done = set() if force else _processed_recording_ids(out_root)
-    print(f"recordings_to_process: {len(videos)} source videos in {sample_manifest}"
+    print(f"recordings_to_process: {len(videos)} source videos in {segment_manifest}"
           f"{' (countries: ' + ', '.join(countries) + ')' if countries else ''}; "
           f"{len(done)} have an ok row in {runs_manifest(out_root)}", flush=True)
     n_done = n_zip_only = n_new = n_into_packed = 0
@@ -181,7 +181,7 @@ def gpu_worker(gpu_id, run_cfg, job_queue, result_queue, keep_frames, gps_fusion
         t0 = time.time()
         # Reported before any risky work: if this process dies uncaught (OOM kill, CUDA error, segfault),
         # the main process knows which recording was in flight (see BatchRun._reap_dead_workers).
-        result_queue.put({"clip_id": recording_id, "gpu": gpu_id, "pid": pid, "status": "started",
+        result_queue.put({"video_path": recording_id, "gpu": gpu_id, "pid": pid, "status": "started",
                           "out_dir": str(out_dir)})
         try:
             if job.get("undistort_warning"):
@@ -200,12 +200,12 @@ def gpu_worker(gpu_id, run_cfg, job_queue, result_queue, keep_frames, gps_fusion
             if not keep_frames:
                 shutil.rmtree(frames_dir.parent, ignore_errors=True)
 
-            result_queue.put({"clip_id": recording_id, "gpu": gpu_id, "pid": pid, "ok": True,
+            result_queue.put({"video_path": recording_id, "gpu": gpu_id, "pid": pid, "ok": True,
                               "seconds": time.time() - t0,
                               "fixed_intrinsics": job["fixed_intrinsics_str"] is not None,
                               "gps_fusion": gps_fusion_info})
         except Exception:
-            result_queue.put({"clip_id": recording_id, "gpu": gpu_id, "pid": pid, "ok": False,
+            result_queue.put({"video_path": recording_id, "gpu": gpu_id, "pid": pid, "ok": False,
                               "seconds": time.time() - t0, "error": traceback.format_exc()})
 
 
@@ -223,7 +223,7 @@ class BatchRun:
         self.done = 0
         self.submitted = 0  # recordings submitted for extraction so far
         self.fixed_count = self.shared_count = 0
-        self.in_progress = {}  # worker pid -> {"clip_id", "out_dir"} of the job it is on
+        self.in_progress = {}  # worker pid -> {"video_path", "out_dir"} of the job it is on
         self.feeder_error = None
         self.extract_done_q = queue.Queue()
         self.workers = []
@@ -271,8 +271,8 @@ class BatchRun:
             err = (f"gpu_worker process (pid={w.pid}) died without completing this recording "
                    f"(exitcode={w.exitcode}) -- likely an OOM/SIGKILL or a fatal CUDA/driver "
                    f"crash, neither catchable as a Python exception")
-            self._record({"clip_id": lost["clip_id"], "ok": False, "error": err})
-            print(f"[{self.done}/{self.submitted}] FAIL (worker died) {lost['clip_id']}: {err}",
+            self._record({"video_path": lost["video_path"], "ok": False, "error": err})
+            print(f"[{self.done}/{self.submitted}] FAIL (worker died) {lost['video_path']}: {err}",
                   file=sys.stderr, flush=True)
             out_dir = Path(lost["out_dir"])
             if out_dir.exists():
@@ -285,7 +285,7 @@ class BatchRun:
             except Exception:
                 break
             if res.get("status") == "started":
-                self.in_progress[res["pid"]] = {"clip_id": res["clip_id"], "out_dir": res["out_dir"]}
+                self.in_progress[res["pid"]] = {"video_path": res["video_path"], "out_dir": res["out_dir"]}
                 continue
             self.in_progress.pop(res["pid"], None)
             self.done += 1
@@ -293,7 +293,7 @@ class BatchRun:
             # gpu and pid only identify the worker process; they are not part of the logged row
             self._record({k: v for k, v in res.items() if k not in ("gpu", "pid")})
             status = "OK" if res["ok"] else "FAIL"
-            print(f"[{self.done}/{self.submitted}] {status} gpu{res['gpu']} {res['seconds']:.1f}s {res['clip_id']}",
+            print(f"[{self.done}/{self.submitted}] {status} gpu{res['gpu']} {res['seconds']:.1f}s {res['video_path']}",
                   flush=True)
             if not res["ok"]:
                 print(res["error"], file=sys.stderr, flush=True)
@@ -346,7 +346,7 @@ class BatchRun:
             if err:
                 self.extract_slot.release()
                 self.done += 1
-                self._record({"clip_id": str(recording["video_path"]), "ok": False, "stage": "extract",
+                self._record({"video_path": str(recording["video_path"]), "ok": False, "stage": "extract",
                               "error": err})
                 print(f"[{self.done}/{self.submitted}] FAIL extract {recording['video_path']}: {err}",
                       file=sys.stderr, flush=True)
@@ -402,7 +402,7 @@ def build_arg_parser():
     p.add_argument("--out_root", default=TRAJ_ROOT,
                    help="Output root mirroring the dataset structure, one directory per recording; "
                         "the run log is appended under _pipeline/")
-    p.add_argument("--sample_manifest", default=SAMPLE_MANIFEST,
+    p.add_argument("--segment_manifest", default=SEGMENT_MANIFEST,
                    help="Segment manifest (parquet or hive-partitioned parquet directory); its "
                         "source_video_path column names the recordings")
     p.add_argument("--countries", nargs="*", default=None,
@@ -452,7 +452,7 @@ def main():
     args = build_arg_parser().parse_args()
     osm_extracts_dir = args.osm_extracts_dir or str(Path(args.out_root) / "_osm_extracts")
     recordings = recordings_to_process(args.dataset_root, args.out_root, args.scratch_dir, args.countries,
-                                       args.limit, args.force, osm_extracts_dir, args.sample_manifest)
+                                       args.limit, args.force, osm_extracts_dir, args.segment_manifest)
     run_cfg = dict(
         params=SlamParams(
             model_backend=args.model_backend, da3_checkpoint=args.da3_checkpoint, submap_size=args.submap_size,

@@ -1,152 +1,41 @@
-# Container image of the NATIX-Reality processing code (GPU steps and GPS/OSM map matching).
-# Build with:  podman build -t vggtslam_image .
-# Then import it for Pyxis/enroot:  enroot import -o vggtslam_image.sqsh podman://vggtslam_image
+# Container image of the NATIX-Reality processing code: the GPU steps and the GPS/OSM map matching.
+# The image holds the dependencies only; the code is imported from a checkout (PYTHONPATH), so it never goes stale.
 #
-# Target hardware: NVIDIA GH200 (linux/aarch64, sm_90). The nvcr.io/nvidia/pytorch base image ships CUDA, cuDNN and a
-# CUDA-enabled torch for it (PyPI has no CUDA aarch64 torch wheel). Its Python is 3.12, where gtsam-develop (the SL(4)
-# pose-graph backend) has an aarch64 wheel but open3d does not (PyPI's last aarch64 open3d is 0.18 / Python 3.11), so
-# open3d is built from source in stage 1.
-
-# ---- Stage 1: build an open3d wheel for cp312/aarch64 (no such wheel exists on PyPI) ----
-FROM nvcr.io/nvidia/pytorch:24.12-py3 AS open3d-builder
-ENV DEBIAN_FRONTEND=noninteractive
-ARG OPEN3D_REF=v0.19.0
-
-# Open3D's own CI build deps, minus the Filament-only ones: BUILD_GUI=OFF below skips Filament, and this pipeline only
-# uses open3d's PointCloud (voxel_down_sample, write_point_cloud). The wayland/xkbcommon packages are for GLFW's
-# CMake configure, which probes for a Wayland backend on this Ubuntu 24.04 base.
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        git \
-        xorg-dev \
-        libxcb-shm0 \
-        libglu1-mesa-dev \
-        libtbb-dev \
-        libosmesa6-dev \
-        libudev-dev \
-        autoconf \
-        libtool \
-        gfortran \
-        pkg-config \
-        libwayland-dev \
-        libwayland-bin \
-        wayland-protocols \
-        libxkbcommon-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-# cmake from pip rather than apt: guarantees CMake >=3.24 (Open3D's minimum) regardless of the
-# base image's Ubuntu release, without tracking an apt package version for it.
-RUN pip install --no-cache-dir cmake
-
-RUN git clone --depth 1 --branch ${OPEN3D_REF} https://github.com/isl-org/Open3D.git /opt/open3d-src
-WORKDIR /opt/open3d-src
-
-# Open3D's own arm64 wheel config, plus BUILD_GUI=OFF (headless compute node). Deliberately not -GNinja: Open3D's
-# OpenBLAS ExternalProject step is wired for Makefiles and fails under Ninja ("libopenblas.a missing and no known rule").
-RUN cmake \
-        -DCMAKE_BUILD_TYPE=Release \
-        -DBUILD_SHARED_LIBS=OFF \
-        -DBUILD_CUDA_MODULE=OFF \
-        -DBUILD_GUI=OFF \
-        -DBUILD_PYTORCH_OPS=OFF \
-        -DBUILD_TENSORFLOW_OPS=OFF \
-        -DBUILD_SYCL_MODULE=OFF \
-        -DBUILD_UNIT_TESTS=OFF \
-        -DBUILD_BENCHMARKS=OFF \
-        -DBUILD_EXAMPLES=OFF \
-        -B build \
-    && cmake --build build --parallel "$(nproc)" --target pip-package
-# `pip-package` (as opposed to `install-pip-package`) only builds the wheel into
-# build/lib/python_package/pip_package/, without installing it into this stage - stage 2 below
-# copies just that wheel out, so none of this stage's build toolchain/object files/Open3D
-# source tree end up in the final image.
-
-# ---- Stage 2: runtime image ----
+#   podman build -t vggtslam_image .
+#   enroot import -o vggtslam_image.sqsh podman://vggtslam_image
+#
+# Target hardware: NVIDIA GH200 (linux/aarch64, sm_90). The NVIDIA PyTorch base image provides CUDA and a
+# CUDA-enabled torch for it (PyPI has no CUDA aarch64 torch wheel); everything else comes from pyproject.toml.
 FROM nvcr.io/nvidia/pytorch:24.12-py3
 
-ENV DEBIAN_FRONTEND=noninteractive
-ENV PYTHONUNBUFFERED=1
-# GH200 is sm_90; keeps any third-party CUDA-extension builds from wasting time compiling for
-# other architectures (and from autodetecting a GPU that may not be visible at build time).
-ENV TORCH_CUDA_ARCH_LIST="9.0+PTX"
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    TORCH_CUDA_ARCH_LIST="9.0+PTX" \
+    UV_BREAK_SYSTEM_PACKAGES=1
 
-# git          - to fetch the DINOv2 backbone via torch.hub at runtime (salad) and to clone
-#                map-matching-2 below.
-# wget/unzip   - used by this repo's own download helpers.
-# ffmpeg       - to extract frames from raw video clips.
-# libgl1/libglib2.0-0/libsm6/libxext6/libxrender1 - runtime deps of opencv-python/open3d.
-# cmake/make/g++/python3-dev/python-is-python3 - build deps for map-matching-2 below (its own
-# CMake fetches and builds every other dependency -- Boost, zlib, libosmium, etc. -- from source,
-# so nothing else is needed at the apt level).
-# osmium-tool - the `osmium` CLI (extract / tags-filter), used by natix_reality/map_images/renderer.py's `prepare` to pre-filter
-# country PBFs; conda-forge has no aarch64 build of it.
+# ffmpeg: frame extraction. osmium-tool: the `osmium` CLI that prepares the OSM extracts for the map images.
+# cmake, make, g++, python3-dev: build OpenCV and map-matching-2 below. git, wget: fetch their sources.
+# libgl1 and the X libraries: runtime dependencies of OpenCV.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git \
-        wget \
-        unzip \
-        ffmpeg \
-        libgl1 \
-        libglib2.0-0 \
-        libsm6 \
-        libxext6 \
-        libxrender1 \
+        git wget ffmpeg osmium-tool \
+        libgl1 libglib2.0-0 libsm6 libxext6 libxrender1 \
         cmake make g++ python3-dev python-is-python3 \
-        osmium-tool \
     && rm -rf /var/lib/apt/lists/*
 
-COPY --from=open3d-builder /opt/open3d-src/build/lib/python_package/pip_package/open3d-*.whl /tmp/
-RUN pip install --no-cache-dir /tmp/open3d-*.whl && rm /tmp/open3d-*.whl
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 
-# Install this repo's dependencies (+ package metadata, so `pip install -e . --no-build-
-# isolation` against the live, volume-mounted checkout at runtime is near-instant - every
-# dependency is already satisfied) from a throwaway copy of the current source tree, then
-# discard that copy. The image intentionally does NOT keep a copy of the repo itself: the real
-# code always comes from a bind mount at runtime, so this image never goes stale relative to it.
-COPY . /opt/vggtslam-src
-RUN cd /opt/vggtslam-src \
-    # torch/torchvision come from this base image already (CUDA-matched to it); reinstalling
-    # them from requirements.txt would silently replace them with a non-CUDA aarch64 build.
-    # open3d comes from the from-source wheel installed above, not PyPI (see top comment).
-    # opencv-python is stripped here too -- replaced below by a from-source, CUDA-enabled build
-    # (cudaoptflow/cudaimgproc) so natix_reality/ego/odometry/frame_overlap.py's per-frame keyframe-selection
-    # tracking can run on the GPU's dedicated optical-flow hardware instead of the CPU; pip's
-    # opencv-python wheel is CPU-only (no cv2.cuda backend at all, confirmed via
-    # cv2.cuda.getCudaEnabledDeviceCount() returning 0 despite the module being importable).
-    && sed -i '/^torch==/d;/^torchvision==/d;/^open3d/d;/^opencv-python/d' requirements.txt \
-    # setup.sh installs this repo and its third_party forks (salad, vggt) editable, pointing at
-    # this throwaway copy - since that copy is deleted below, install everything as a real,
-    # non-editable copy instead. The user's own `pip install -e .` at runtime (against the live
-    # mount) switches just this repo's own package back to editable, near-instantly.
-    && sed -i 's/pip install -e /pip install /g' setup.sh \
-    && chmod +x setup.sh && ./setup.sh \
-    && cd / && rm -rf /opt/vggtslam-src
+# Python dependencies, read from pyproject.toml (extra "slam"). torch comes from the base image and OpenCV is built
+# below, so the extras "torch" and "opencv" are not installed. Depth Anything 3 is installed without its dependencies
+# because it requires pycolmap, which has no aarch64 wheel; depth_anything_3 imports pycolmap at load time but the
+# COLMAP export is never used, so an empty placeholder module is enough.
+COPY pyproject.toml /tmp/pyproject.toml
+RUN uv pip install --system --no-cache -r /tmp/pyproject.toml --extra slam \
+    && uv pip install --system --no-cache --no-deps depth-anything-3==0.1.1 \
+    && python -c "import pathlib, site; m = pathlib.Path(site.getsitepackages()[0]) / 'pycolmap'; m.mkdir(exist_ok=True); (m / '__init__.py').write_text('# placeholder, see Dockerfile\\n')"
 
-# setuptools/wheel only exist transiently inside pip's isolated build env during the `pip
-# install .` above - not a runtime dependency, so it doesn't persist in site-packages. Install
-# them for real here so a later `pip install -e . --no-build-isolation` against the live,
-# volume-mounted checkout doesn't need network access (compute nodes may not have any).
-RUN pip install --no-cache-dir setuptools wheel
-
-# Extra packages for plotting/analyzing trajectories (geospatial plotting)
-RUN pip install --no-cache-dir pyproj shapely
-
-# osmium (natix_reality/ego/gps_osm/map_match.py's local OSM-region-extract cropping, GPS fusion): baked in here
-# instead of pip-installed at the start of every job -- compute nodes on this
-# cluster hit intermittent pypi.org DNS resolution failures ("Name or service not known") that
-# made that runtime install unreliable, and it added real startup latency to every single job.
-RUN pip install --no-cache-dir osmium
-
-# CUDA-enabled OpenCV (replaces the CPU-only opencv-python wheel stripped from requirements.txt above) so
-# natix_reality/ego/odometry/frame_overlap.py's keyframe-selection tracking can run on the GPU's optical-flow hardware
-# 
-#
-# Built in-place (no separate wheel artifact the way open3d's stage produces one -- OpenCV's own
-# CMake install target places the compiled cv2 extension directly into PYTHON3_PACKAGES_PATH) and
-# the source/build tree is removed afterward, matching the map-matching-2 build's own pattern
-# below. BUILD_LIST is deliberately NOT used to trim modules: calib3d (natix_reality/ego/undistort.py's
-# initUndistortRectifyMap) transitively needs features2d/flann, and video (calcOpticalFlowPyrLK,
-# still used as a fallback/reference) is small enough that trimming it isn't worth the risk of
-# missing a transitive dependency. GUI backends (WITH_GTK/WITH_QT=OFF) are skipped instead --
-# nothing in this pipeline calls cv2.imshow, and this is a headless compute node with no display anyway.
+# OpenCV with CUDA, so that the keyframe selection of the visual odometry runs its optical flow on the GPU (the pip
+# wheels are CPU-only). It is built after the pip install above on purpose: some dependencies pull in the opencv-python
+# wheel, and the build overwrites its files. The source tree is removed afterwards.
 ARG OPENCV_REF=4.10.0
 RUN git clone --depth 1 --branch ${OPENCV_REF} https://github.com/opencv/opencv.git /opt/opencv-src \
     && git clone --depth 1 --branch ${OPENCV_REF} https://github.com/opencv/opencv_contrib.git /opt/opencv_contrib-src \
@@ -189,19 +78,10 @@ RUN git clone --depth 1 --branch ${OPENCV_REF} https://github.com/opencv/opencv.
     && ldconfig \
     && cd / && rm -rf /opt/opencv-src /opt/opencv_contrib-src
 
-# map-matching-2 (https://github.com/addy90/map-matching-2): snaps a noisy/predicted GPS track
-# onto real OSM road centerlines before/while it's used as a SLAM fusion prior (see
-# natix_reality/ego/gps_osm/map_match.py). CLI-only (no Python bindings, no pip package) -- natix_reality/ego/gps_osm/map_match.py
-# shells out to the installed `map_matching_2` binary. Its CMake requires >=4.2 (this base image's
-# apt cmake is 3.22, hence the pip-installed one below) and C++20 std::format, which needs GCC
-# 13+ (this base image's g++ is 11.4, which fails with "'format' is not a member of 'std'"); this
-# base image (nvcr.io/nvidia/pytorch) ships no conda at all, so a throwaway Miniforge install
-# (conda-forge's own minimal installer, self-contained under /tmp) supplies that GCC just for
-# this build -- the resulting binary links only against libc/libm (confirmed via ldd; its own
-# CMake sets "static linking of system libraries: ON"), so it needs nothing from that env at
-# runtime, and the whole build tree (including Miniforge and the from-source Boost/etc. build
-# products fetched via CMake FetchContent, multiple GB) is removed below, leaving only the
-# ~40MB installed binary.
+# map-matching-2 (https://github.com/addy90/map-matching-2) snaps a GPS track onto the OSM road network; it has no
+# Python bindings, natix_reality/ego/gps_osm/map_match.py calls the `map_matching_2` binary. Its CMake needs >= 4.2 and
+# C++20 `std::format` (GCC 13+; the base image has 11), so a throwaway Miniforge supplies the compiler for this build.
+# The binary only links against libc and libm; the build tree is removed afterwards.
 RUN pip install --no-cache-dir "cmake>=4.2" ninja \
     && wget -q https://github.com/conda-forge/miniforge/releases/latest/download/Miniforge3-Linux-aarch64.sh -O /tmp/miniforge.sh \
     && bash /tmp/miniforge.sh -b -p /tmp/miniforge3 \

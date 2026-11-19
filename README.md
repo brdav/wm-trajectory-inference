@@ -18,26 +18,33 @@ segment and a `source_video_path` column.
 
 ## Setup
 
-The GPU steps run in a container (see the [Dockerfile](Dockerfile)): CUDA PyTorch, a CUDA OpenCV, GTSAM, VGGT,
-Depth Anything 3, `osmium` and the `map_matching_2` binary. On Clariden the image is registered as the Pyxis
-environment `vggtslam_env_ext`; the job scripts take another one from `EDF_ENV`. To rebuild it:
+**Container.** The GPU steps run in a container built from the [Dockerfile](Dockerfile): the NVIDIA PyTorch image plus
+the dependencies of `pyproject.toml`, OpenCV built with CUDA (GPU optical flow for the keyframe selection), `osmium` and the
+`map_matching_2` binary. The image holds no code; the job scripts import the package from the checkout (`PYTHONPATH`).
 
 ```
 podman build -t vggtslam_image .
 enroot import -o vggtslam_image.sqsh podman://vggtslam_image
 ```
 
-The code is imported from the checkout (`PYTHONPATH`, set by the job scripts); there is nothing to install for it.
-Dataset paths are in `natix_reality/paths.py` and can be overridden with environment variables of the same name.
+On Clariden the image is registered as the Pyxis environment `vggtslam_env_ext`; the job scripts take another one from
+`EDF_ENV`.
 
-**Model weights.** `TORCH_HOME` needs `hub/checkpoints/dino_salad.ckpt` ([SALAD release](https://github.com/serizba/salad/releases/tag/v1.0.0),
-loop closure of the visual odometry) and the DINOv2 hub repository `hub/facebookresearch_dinov2_main`
-([facebookresearch/dinov2](https://github.com/facebookresearch/dinov2)) with `hub/checkpoints/dinov2_vitb14_pretrain.pth`.
-A copy is in `/capstor/store/cscs/swissai/ab036/checkpoints/torch_hub`, the default of the job scripts. The Depth Anything 3
-weights are downloaded into `HF_HOME` on first use; compute nodes may not have internet, so fetch them once on a login node.
+**Without the container.** `pip install -e ".[slam,torch,opencv]"` installs the package and its Python dependencies (the
+forks of VGGT and SALAD are pinned to a commit). The system tools `ffmpeg`, `osmium-tool` and the
+[`map_matching_2`](https://github.com/addy90/map-matching-2) binary must be on the `PATH`, and `torch` must match your CUDA.
+On aarch64, install Depth Anything 3 as the Dockerfile does (`pip install --no-deps depth-anything-3==0.1.1` plus an empty
+`pycolmap` module). The extras: `slam` (visual odometry), `torch`, `opencv`, `dev` (pytest, ruff).
+
+**Model weights.** `python -m natix_reality.weights` downloads, with checksums, the SALAD checkpoint and the DINOv2
+repository (pinned commit) and weights into `$TORCH_HOME`, and the Depth Anything 3 models into `$HF_HOME`. Run it once
+where there is internet access; compute nodes may have none. A copy of the first set is in
+`/capstor/store/cscs/swissai/ab036/checkpoints/torch_hub`, the default `TORCH_HOME` of the job scripts.
 
 **OSM extracts.** The GPS step and the map images read one OSM extract per country or US state:
 `python -m natix_reality.osm.download_extracts --out_dir <dir>` (once, and for every new country).
+
+Dataset paths are in `natix_reality/paths.py` and can be overridden with environment variables of the same name.
 
 ## Running
 
@@ -78,12 +85,15 @@ natix_reality/
   config.py        every threshold of the processing
   paths.py         dataset and output locations
   segments.py      reading the segment manifest
+  weights.py       downloads the pretrained models
   ego/             visual odometry (odometry/), GPS and OSM (gps_osm/), quality control, depth scale, export
   osm/             OSM extract download, regions
   map_images/      map rendering and the per-segment driver
   road_topology/   rule-based descriptions from OSM
   aerial/          orthophoto sources, tile cache, crops (LICENSES.md lists the sources)
 slurm/             job scripts
+pyproject.toml     package, dependencies (extras), pytest and ruff settings
+Dockerfile         container image
 docs/schema.md     release format of the ego trajectories
 tests/             CPU tests: python -m pytest tests
 ```
