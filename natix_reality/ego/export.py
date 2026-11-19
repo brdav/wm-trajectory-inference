@@ -1,66 +1,29 @@
-#!/usr/bin/env python3
-"""Add a `metric_scale` entry to every row of trajectories/manifest.jsonl, so the manifest alone
-says, per clip, where its metric scale comes from and how good it is:
+"""Export the finished ego trajectories in the release format.
 
-    "metric_scale": {"source": "gps_fusion" | "metric_depth" | null,
-                     "scale": <meters per SLAM unit> | null, ...}
+Input: the working data of the earlier stages -- the stage-1 run log (`_pipeline/ego_runs.jsonl`), the QC table, the
+depth-scale records, and the working `result.npz` of every recording inside the session zips of --traj_root.
 
-  gps_fusion    clips with fused_poses (gps_fusion status ok / no_route_match): scale = total
-                step length of fused_poses / total step length of slam_poses (they differ by one
-                global similarity, so this ratio is the similarity's scale). Computed here by
-                reading each clip's result.npz from its session zip.
-  metric_depth  clips whose scale came from natix_reality/ego/depth_scale.py (taken from that
-                run's manifest): adds scale_p25 / scale_p75 / scale_rel_iqr (spread of the
-                per-frame estimates), n_frames_used (clips with few frames are weak evidence --
-                filter on it) and model. The scale was computed on a SLAM rerun; if its gauge
-                differed from the stored run, `scale` is the value transferred to the stored poses
-                (scale_transferred true, transfer_residual = alignment residual / path length).
-                Rule: a clip that went through estimate_metric_scale.py ALWAYS reports metric_depth,
-                even if clip_qc.py's route says use_fused (e.g. the no_route_match clips); its GPS
-                scale, when one exists, is kept as `gps_fusion_scale` for comparison.
-  null          no usable scale. `status`/`error` say why when the metric-depth run failed
-                (e.g. no_calibration); clips never attempted just have source null.
+Output under --release_root:
+  recordings.jsonl       one row per recording (see docs/schema.md)
+  <session>.zip          per placed or depth-scaled recording `<HH-MM-SS>.npz` with `poses` (4x4, metric), `slam_poses`
+                         (up-to-scale visual odometry), `frame_ids`, `extraction_fps` and, for placed recordings, the
+                         map-matched route (`route_wkt`, `snapped`) and the UTM zone (`utm_epsg`) of the poses
+  release_config.json    thresholds and counts that produced the export
 
-Clips clip_qc.py routed to needs_scale_check (fused_poses pass but are near a limit or
-unverifiable) additionally get `scale_check` {depth_scale, ratio = depth/GPS, verdict, n_frames_used,
-scale_rel_iqr}: confirmed (ratio 0.8-1.25), ambiguous, contradicted (outside 0.67-1.5) or unavailable.
-They keep `fused` unless contradicted; then `metric_scale.source` is null and pose_source none. Exception: a
-contradiction on a clip flagged only for its map-matching error is overruled when the raw GPS track length
-agrees with the fused scale (`scale_check.adjudication` = gps_length_supports_fused; pose_source fused).
-`scale_check.confidence` is "low" for noisy depth estimates (scale_rel_iqr > 0.25), which are judged on their
-whole interquartile range instead of the median (see scale_check()).
+The status of a recording follows the processing steps of the paper:
+  placed   the GPS scale and the placement on the OSM road network passed the checks (poses = GPS/OSM-fused poses)
+  scaled   no usable GPS scale: poses = the visual odometry scaled by the depth-based scale (no position on the map)
+  static   the vehicle barely moved
+  failed   no usable trajectory (`failure_reason` says why)
 
-Every row is normalized to a fixed schema (normalize_row): all keys always present, null when not applicable,
-no gpu/pid.
-
-With --qc_csv every row also gets `pose_source` (fused / metric / none) and `pose_source_reason`:
-the single field downstream consumers should branch on (see pose_source() below).
-
-With --qc_csv (natix_reality/ego/quality.py's output) every row also gets a `qc` dict -- route
-(use_fused / needs_metric_scale / ego_failed / no_result), slam_ok, slam_reason, n_keyframes,
-slam_valid_until_s, scale_ok, scale_reason. `qc.route` is the verdict to act on: a clip routed to
-needs_metric_scale whose depth-based scale is missing does NOT keep its (rejected) GPS scale as
-`scale` -- it gets source null with status "gps_scale_rejected_by_qc" and the rejected value in
-`gps_fusion_scale`. For ego_failed clips (diverged SLAM) check qc.route first: a scale entry, if
-any, says nothing about whether the poses are usable.
-
-The entry is only derived data: for metric_depth clips the same numbers (plus metric_poses) are
-inside the clip's result.npz (see natix_reality/ego/integrate_depth_scale.py). For gps_fusion clips the
-scale lives only here (it can be recomputed from the clip's own fused/slam poses).
-
-Writes --out (default: rewrite --manifest in place, atomically, after saving a timestamped .bak_<time> copy).
-Rows keep their order; every other field is unchanged. Idempotent.
-
-Usage:
-    python3 -m natix_reality.ego.update_manifest --dry_run [--limit_sessions 200]
-    python3 -m natix_reality.ego.update_manifest --out /tmp/manifest_new.jsonl     # review first
-    python3 -m natix_reality.ego.update_manifest                                    # in place
+Usage:  python3 -m natix_reality.ego.export [--dry_run] [--limit_sessions N]
 """
 import argparse
+import datetime
 import io
 import json
 import os
-import shutil
+import sys
 import zipfile
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
@@ -221,37 +184,6 @@ def adjudicate(chk, q):
     return None
 
 
-# ---- row schema (docs/manifest-schema.md): every key below is ALWAYS present, null when it does not
-# apply, so a reader never needs `if key in row`. Unknown extra keys are kept after the known ones.
-TOP_KEYS = ("clip_id", "ok", "seconds", "fixed_intrinsics", "stage", "error", "gps_fusion", "qc", "metric_scale",
-            "scale_check", "pose_source", "pose_source_reason")
-GPS_FUSION_KEYS = ("status", "error", "region_used", "used_fallback", "network_profile_used", "matched_keyframes",
-                   "total_keyframes", "map_match_error_mean_m", "map_match_error_max_m", "map_match_error_n_points")
-METRIC_SCALE_KEYS = ("source", "scale", "scale_p25", "scale_p75", "scale_rel_iqr", "n_frames_used", "model",
-                     "scale_transferred", "transfer_residual", "gps_fusion_scale", "depth_scale", "status", "reason", "error")
-SCALE_CHECK_KEYS = ("depth_scale", "ratio", "verdict", "confidence", "n_frames_used", "scale_rel_iqr", "adjudication")
-DROPPED_KEYS = ("gpu", "pid", "fixed_intrinsics_inferred")  # worker bookkeeping of older batch_infer versions / a retired provenance flag, not part of the row
-
-
-def _fill(d, keys):
-    d = dict(d or {})
-    out = {k: d.pop(k, None) for k in keys}
-    out.update(d)
-    return out
-
-
-def normalize_row(r):
-    """The row with the uniform schema above (and without gpu / pid)."""
-    r = {k: v for k, v in r.items() if k not in DROPPED_KEYS}
-    r["gps_fusion"] = _fill(r.get("gps_fusion"), GPS_FUSION_KEYS)
-    ms = _fill(r.get("metric_scale"), METRIC_SCALE_KEYS)
-    if ms["source"] == "metric_depth" and ms["scale_transferred"] is None:
-        ms["scale_transferred"] = False
-    r["metric_scale"] = ms
-    r["scale_check"] = _fill(r.get("scale_check"), SCALE_CHECK_KEYS)  # all null = not cross-checked
-    return _fill(r, TOP_KEYS)
-
-
 def pose_source(r):
     """The one field downstream should branch on: which poses of this clip's result.npz to use.
         fused   fused_poses   (clip_qc route use_fused: GPS/road-fused, metric; also route
@@ -377,91 +309,167 @@ def compute_gps_scales(rows, traj_root, workers, limit_sessions):
     return gps_scale
 
 
-def write_manifest(rows, manifest, out):
-    """Write the rows to `out`, or in place over `manifest` (after a timestamped backup). Returns the path."""
-    out_path = Path(out or manifest)
-    if out is None:
-        # a timestamped backup of whatever is being replaced, every time (never overwritten)
-        import datetime
-        bak = Path(f"{manifest}.bak_{datetime.datetime.now():%Y%m%dT%H%M%S}")
-        shutil.copy2(manifest, bak)
-        print(f"backup: {bak}")
-    tmp = out_path.with_name(out_path.name + f".tmp-{os.getpid()}")
+
+STATUS_OF_SOURCE = {"fused": "placed", "metric": "scaled", "static": "static", "none": "failed"}
+
+
+def recording_path(clip_id):
+    """Recording path relative to the dataset root."""
+    return clip_id[len(DATASET_ROOT):] if clip_id.startswith(DATASET_ROOT) else clip_id
+
+
+def release_row(r):
+    """The release row of one recording from its internal row (stage-1 record + qc, metric_scale, scale_check,
+    pose_source)."""
+    source, reason = r.get("pose_source"), r.get("pose_source_reason")
+    if source is None:  # no QC row: the run itself did not produce a usable result
+        source, reason = "none", "processing_error"
+    status = STATUS_OF_SOURCE[source]
+    q, fusion, chk = r.get("qc") or {}, r.get("gps_fusion") or {}, r.get("scale_check")
+    placed = status == "placed"
+    scale = (r.get("metric_scale") or {}).get("scale") if status in ("placed", "scaled") else None
+    mm_mean = fusion.get("map_match_error_mean_m") if placed else None
+    region = fusion.get("region_used") if placed else None
+    return {
+        "recording": recording_path(r["clip_id"]),
+        "status": status,
+        "failure_reason": reason if status == "failed" else None,
+        "scale": scale,
+        "scale_source": {"placed": "gps", "scaled": "depth"}.get(status),
+        "n_keyframes": q.get("n_keyframes"),
+        "calibrated": r.get("fixed_intrinsics"),
+        "osm_region": os.path.basename(region)[:-len(".osm.pbf")] if region else None,
+        "map_match_error_m": ({"mean": mm_mean, "max": fusion.get("map_match_error_max_m")} if mm_mean is not None else None),
+        "checks": {"gps_length_ratio": q.get("fused_over_gps_len"), "max_speed_mps": q.get("fused_max_window_mps"),
+                   "depth_gps_ratio": chk["ratio"] if chk else None, "depth_check": chk["verdict"] if chk else None},
+    }
+
+
+def release_npz_fields(work, status, utm_epsg):
+    """Arrays of the release npz from a loaded working result.npz (None if the recording has no trajectory)."""
+    if status == "placed":
+        poses = work["fused_poses"]
+    elif status == "scaled":
+        poses = work["metric_poses"]
+    else:
+        return None
+    out = {"frame_ids": work["frame_ids"], "extraction_fps": work["extraction_fps"],
+           "poses": poses, "slam_poses": work["slam_poses"]}
+    if status == "placed":
+        if "matched_route_wkt" in work.files:
+            out["route_wkt"] = work["matched_route_wkt"]
+        if "snapped" in work.files:
+            out["snapped"] = work["snapped"]
+        if utm_epsg is not None:
+            out["utm_epsg"] = np.asarray(utm_epsg)
+    return out
+
+
+def utm_epsg_of(clip_id):
+    """EPSG code of the UTM zone the poses of a placed recording are in (from the GPS log next to the video)."""
+    from natix_reality.ego.gps_osm.gps import load_gps_fixes
+    return load_gps_fixes(str(Path(clip_id).with_suffix(".csv")))["utm_crs"].to_epsg()
+
+
+def export_session(args):
+    """Writes the release zip of one session. -> {clip_id: error text} for recordings whose trajectory could not be exported."""
+    session, items, traj_root, release_root = args  # items: [(clip_id, inner, status)]
+    errors = {}
+    members = {}
+    try:
+        zf = zipfile.ZipFile(Path(traj_root) / (session + ".zip"))
+    except Exception as e:
+        return {cid: f"no working zip: {e}" for cid, _, _ in items}
+    with zf:
+        for cid, inner, status in items:
+            try:
+                work = np.load(io.BytesIO(zf.read(inner)))
+                fields = release_npz_fields(work, status, utm_epsg_of(cid) if status == "placed" else None)
+                buf = io.BytesIO()
+                np.savez_compressed(buf, **fields)
+                members[inner.split("/")[0] + ".npz"] = buf.getvalue()
+            except Exception as e:
+                errors[cid] = f"{type(e).__name__}: {e}"
+    if members:
+        out = Path(release_root) / (session + ".zip")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_name(out.name + f".tmp-{os.getpid()}")
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as zo:
+            for name in sorted(members):
+                zo.writestr(name, members[name])
+        os.replace(tmp, out)
+    return errors
+
+
+def write_jsonl(rows, path):
+    tmp = Path(str(path) + f".tmp-{os.getpid()}")
     with open(tmp, "w") as f:
         for r in rows:
             f.write(json.dumps(r) + "\n")
-    if out is None:
-        shutil.copymode(manifest, tmp)
-    os.replace(tmp, out_path)
-    print(f"wrote {out_path} ({len(rows)} rows)")
-    return out_path
-
-
-def write_provenance(path, rows, qc_cfg, summary):
-    """qc_config.json next to the manifest: how its qc / metric_scale / pose_source fields were made."""
-    import datetime
-    import subprocess
-    here = os.path.dirname(os.path.abspath(__file__))
-    git = lambda *a: subprocess.run(["git", "-C", here, *a], capture_output=True, text=True).stdout.strip()
-    cfg = dict(created=datetime.datetime.now().isoformat(timespec="seconds"), manifest="manifest.jsonl",
-               rows=len(rows), qc=qc_cfg,
-               depth_scale=dict(script="natix_reality/ego/depth_scale.py", model="depth-anything/DA3METRIC-LARGE",
-                                n_frames_requested=50, pcd_stride=3, process_res=504,
-                                agree_band=AGREE, contradicted_outside=CLEAR,
-                                confident_if=dict(min_frames=CONFIDENT_MIN_FRAMES, max_rel_iqr=CONFIDENT_MAX_REL_IQR),
-                                verdict_rules=dict(
-                                    high_confidence="judged on the median depth/GPS ratio",
-                                    low_confidence="contradicted only if the whole IQR of per-frame scales is outside the clear band; confirmed if the median is in the agree band; else ambiguous",
-                                    adjudication="a contradiction on a map_match_error_high clip is overruled when fused/GPS path length is within "
-                                                 f"[{SCALE_CHECK_LOW}, {SCALE_CHECK_HIGH}] (pose_source fused, reason gps_length_supports_fused)")),
-               pose_source_counts=dict(Counter(r["pose_source"] for r in rows if "pose_source" in r)),
-               metric_scale_source_counts=dict(summary),
-               manifest_script_git_commit=git("rev-parse", "HEAD"),
-               notes="see README.md, section 'Which poses to use (downstream)', and docs/manifest-schema.md")
-    with open(path, "w") as f:
-        json.dump(cfg, f, indent=2)
-    print(f"wrote {path}")
+    os.replace(tmp, path)
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--manifest", default=f"{TRAJ_ROOT}/manifest.jsonl")
-    ap.add_argument("--traj_root", default=TRAJ_ROOT)
+    ap.add_argument("--runs", default=paths.runs_manifest(TRAJ_ROOT), help="stage-1 run log")
+    ap.add_argument("--traj_root", default=TRAJ_ROOT, help="working output of the earlier stages (session zips)")
+    ap.add_argument("--release_root", default=paths.RELEASE_ROOT)
     ap.add_argument("--metric_manifest", default=METRIC_MANIFEST)
     ap.add_argument("--integration_log", default=INTEGRATION_LOG,
-                    help="integrate_metric_scale.py's log; clips it skipped as 'mismatch' get no metric scale")
-    ap.add_argument("--qc_csv", default=f"{PIPELINE_DIR}/clip_qc.csv", help="clip_qc.py output: adds a `qc` entry to each row")
-    ap.add_argument("--out", default=None, help="Write here instead of rewriting --manifest in place")
+                    help="log of integrate_depth_scale; recordings it skipped as 'mismatch' get no depth scale")
+    ap.add_argument("--qc_csv", default=f"{PIPELINE_DIR}/clip_qc.csv", help="output of natix_reality.ego.quality")
     ap.add_argument("--workers", type=int, default=16)
-    ap.add_argument("--limit_sessions", type=int, default=None, help="Testing: only compute GPS scales for the first N sessions (others get scale null)")
-    ap.add_argument("--dry_run", action="store_true", help="Compute and print a summary; write nothing")
+    ap.add_argument("--limit_sessions", type=int, default=None, help="testing: export only the first N sessions")
+    ap.add_argument("--dry_run", action="store_true", help="print the summary; write nothing")
     args = ap.parse_args()
 
-    rows = [json.loads(l) for l in open(args.manifest) if l.strip()]
+    rows = latest_by_clip(args.runs)
+    rows = list(rows.values())
     metric = latest_by_clip(args.metric_manifest)
-    qc = load_qc(args.qc_csv) if args.qc_csv else {}
+    qc = load_qc(args.qc_csv)
     qc_cfg = {}
-    if args.qc_csv and Path(str(args.qc_csv) + ".config.json").exists():
+    if Path(str(args.qc_csv) + ".config.json").exists():
         qc_cfg = json.load(open(str(args.qc_csv) + ".config.json"))
     integ = integration_status(args.integration_log)
     mismatched = {c for c, v in integ.items() if v["state"] == "mismatch"}
-    print(f"{len(mismatched)} clips without a usable depth scale (rerun trajectory differs from the stored one), "
-          f"{sum(1 for v in integ.values() if v.get('transferred'))} clips with a scale transferred from the rerun")
-
     gps_scale = compute_gps_scales(rows, args.traj_root, args.workers, args.limit_sessions)
 
-    summary = Counter(
+    sources = Counter(
         update_row(r, qc.get(r["clip_id"]), qc_cfg.get("qc_version"), gps_scale.get(r["clip_id"]),
                    metric.get(r["clip_id"]), integ.get(r["clip_id"]), r["clip_id"] in mismatched)
         for r in rows)
-    rows = [normalize_row(r) for r in rows]
-    print("metric_scale source counts:", dict(summary))
+    print("scale sources:", dict(sources))
+    out_rows = [release_row(r) for r in rows]
+    status_of = {r["clip_id"]: o["status"] for r, o in zip(rows, out_rows)}
+    print("status counts:", dict(Counter(o["status"] for o in out_rows)))
     if args.dry_run:
         return
 
-    out_path = write_manifest(rows, args.manifest, args.out)
-    if args.out is None and qc_cfg:
-        write_provenance(out_path.with_name("qc_config.json"), rows, qc_cfg, summary)
+    by_session = defaultdict(list)
+    for r in rows:
+        if status_of[r["clip_id"]] in ("placed", "scaled"):
+            session, inner = split_clip_id(r["clip_id"])
+            if session:
+                by_session[session].append((r["clip_id"], inner, status_of[r["clip_id"]]))
+    sessions = sorted(by_session)[:args.limit_sessions]
+    errors = {}
+    with ProcessPoolExecutor(args.workers) as pool:
+        for res in pool.map(export_session, [(s, by_session[s], args.traj_root, args.release_root) for s in sessions], chunksize=4):
+            errors.update(res)
+    for o, r in zip(out_rows, rows):
+        if r["clip_id"] in errors:
+            o["status"], o["failure_reason"], o["scale"], o["scale_source"] = "failed", "export_error", None, None
+            print(f"export error for {o['recording']}: {errors[r['clip_id']]}", file=sys.stderr)
+    root = Path(args.release_root)
+    root.mkdir(parents=True, exist_ok=True)
+    write_jsonl(sorted(out_rows, key=lambda o: o["recording"]), root / "recordings.jsonl")
+    cfg = dict(created=datetime.datetime.now().isoformat(timespec="seconds"), recordings=len(out_rows),
+               status_counts=dict(Counter(o["status"] for o in out_rows)), qc=qc_cfg,
+               depth_scale=dict(model="depth-anything/DA3METRIC-LARGE", agree_band=AGREE, contradicted_outside=CLEAR,
+                                confident_if=dict(min_frames=CONFIDENT_MIN_FRAMES, max_rel_iqr=CONFIDENT_MAX_REL_IQR)))
+    with open(root / "release_config.json", "w") as f:
+        json.dump(cfg, f, indent=2)
+    print(f"wrote {root}/recordings.jsonl ({len(out_rows)} recordings), {len(sessions)} session zips")
 
 
 if __name__ == "__main__":

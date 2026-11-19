@@ -46,7 +46,7 @@ import numpy as np
 # this is set before the worker processes are spawned -- same fix and reason as batch_infer.py.
 os.environ.setdefault("GLIBC_TUNABLES", "glibc.rtld.optional_static_tls=4000000")
 
-from natix_reality.paths import DATASET_ROOT, PIPELINE_DIR, TRAJ_ROOT  # noqa: E402
+from natix_reality.paths import DATASET_ROOT, PIPELINE_DIR, TRAJ_ROOT, runs_manifest
 
 DEFAULT_WORK_DIR = os.path.join(os.environ.get("SCRATCH", "/tmp"), "natix_metric_scale_work")  # transient per-clip files
 MANIFEST_NAME = "manifest_metric_scale.jsonl"
@@ -304,7 +304,7 @@ def main():
     ap.add_argument("--qc_csv", default=None,
                     help="natix_reality/ego/quality.py output: process the clips it routed to needs_metric_scale "
                          "(recommended). Default: every clip whose gps_fusion status in --manifest is not 'ok'")
-    ap.add_argument("--manifest", default=f"{TRAJ_ROOT}/manifest.jsonl")
+    ap.add_argument("--manifest", default=runs_manifest(TRAJ_ROOT))
     ap.add_argument("--dataset_root", default=DATASET_ROOT)
     ap.add_argument("--statuses", nargs="*", default=None,
                     help="Only clips with these labels: gps_fusion statuses without --qc_csv, "

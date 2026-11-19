@@ -38,7 +38,7 @@ Architecture:
     samples; its `source_video_path` column names the full source videos), not from walking the
     dataset tree. Already-processed clips are skipped, so a run that hits the Slurm wall-time limit can
     simply be resubmitted to pick up where it left off: a clip counts as done if it has a loose
-    result.npz, an ok row in <out_root>/manifest.jsonl, or its result.npz inside its session's
+    result.npz, an ok row in <out_root>/_pipeline/ego_runs.jsonl, or its result.npz inside its session's
     zip (natix_reality/ego/pack_sessions.py archives finished sessions).
   - GPS/road-fusion (natix_reality/ego/gps_osm/fusion.py) is ON by default: it map-matches against the
     pre-downloaded OSM region extracts, using each video's sibling FRONT_*.csv automatically (no registry --
@@ -88,7 +88,7 @@ from pathlib import Path
 os.environ.setdefault("GLIBC_TUNABLES", "glibc.rtld.optional_static_tls=4000000")
 
 from natix_reality.ego.frames import extract_one, resolve_camera_meta
-from natix_reality.paths import DATASET_ROOT, SAMPLE_MANIFEST, TRAJ_ROOT
+from natix_reality.paths import DATASET_ROOT, SAMPLE_MANIFEST, TRAJ_ROOT, runs_manifest
 from natix_reality.ego.odometry.params import SlamParams
 from natix_reality.osm.regions import region_candidates
 from natix_reality.segments import source_videos
@@ -96,9 +96,9 @@ from natix_reality.ego.session_pack import session_zip_path
 from natix_reality.ego.undistort import session_cache_dir
 
 def _processed_clip_ids(out_root):
-    """clip_ids (full source-video paths) with an ok row in <out_root>/manifest.jsonl."""
+    """clip_ids (full source-video paths) with an ok row in <out_root>/_pipeline/ego_runs.jsonl."""
     done = set()
-    path = Path(out_root) / "manifest.jsonl"
+    path = Path(runs_manifest(out_root))
     if path.exists():
         with open(path) as f:
             for line in f:
@@ -132,7 +132,7 @@ def clips_to_process(dataset_root, out_root, scratch_dir, countries, limit, forc
                       sample_manifest=SAMPLE_MANIFEST):
     """Streams clip dicts for every source video in the sample manifest that is not processed yet (a
     generator, so extraction can start on the first clip right away). A clip is already processed if it has
-    a loose out_dir/result.npz, an ok row in <out_root>/manifest.jsonl, or its result.npz inside its
+    a loose out_dir/result.npz, an ok row in <out_root>/_pipeline/ego_runs.jsonl, or its result.npz inside its
     session zip; --force reprocesses everything. Skipped clips never reach the resolve_camera_meta lookup.
 
     frames_dir is rooted under scratch_dir (node-local), NOT under out_dir (the shared output
@@ -143,7 +143,7 @@ def clips_to_process(dataset_root, out_root, scratch_dir, countries, limit, forc
     done = set() if force else _processed_clip_ids(out_root)
     print(f"clips_to_process: {len(videos)} source videos in {sample_manifest}"
           f"{' (countries: ' + ', '.join(countries) + ')' if countries else ''}; "
-          f"{len(done)} clips have an ok row in {out_root / 'manifest.jsonl'}", flush=True)
+          f"{len(done)} clips have an ok row in {runs_manifest(out_root)}", flush=True)
     n_done = n_zip_only = n_new = n_into_packed = 0
     for rel_str in videos:
         rel = Path(rel_str)
@@ -347,13 +347,13 @@ def build_arg_parser():
 
 class BatchRun:
     """One batch: frames are extracted on a thread pool, fed to the GPU worker processes, and every outcome
-    (ok, failed, worker died, extraction failed) is appended to <manifest_dir>/manifest.jsonl."""
+    (ok, failed, worker died, extraction failed) is appended to <manifest_dir>/_pipeline/ego_runs.jsonl."""
 
     def __init__(self, args, clips, run_cfg, manifest_dir):
         self.args = args
         self.clips = clips
         self.run_cfg = run_cfg
-        self.manifest_path = manifest_dir / "manifest.jsonl"
+        self.manifest_path = Path(runs_manifest(manifest_dir))
         self.done = 0
         self.submitted = 0  # clips submitted for extraction so far -- keeps growing until the manifest list is exhausted
         self.fixed_count = self.shared_count = 0

@@ -14,12 +14,12 @@
 #   2. clip_qc.py                      -> clip_qc.csv: per clip route use_fused / needs_scale_check / needs_metric_scale / static / ego_failed
 #   3. estimate_metric_scale.py        -> depth-based scale for needs_metric_scale + needs_scale_check clips (GPU)
 #   4. integrate_metric_scale.py       -> metric_scale/metric_poses into each clip's result.npz (session zips)
-#   5. update_manifest_metric_scale.py -> qc + metric_scale entry on every manifest.jsonl row
+#   5. natix_reality.ego.export        -> release/recordings.jsonl + release/<session>.zip
 # This script is steps 2-5 (step 1 is its own job). Submit once, after step 1 is done:
 #
 #   sbatch slurm/ego_scale.sbatch
 #
-# Step 2 is skipped when clip_qc.csv is newer than manifest.jsonl (override: RERUN_QC=1); steps 4-5
+# Step 2 is skipped when clip_qc.csv is newer than ego_runs.jsonl (override: RERUN_QC=1); steps 4-5
 # only run once step 3 reports nothing left to process.
 #
 # Step 3 self-resubmits like run_full_dataset.sbatch (see its header for the SIGUSR1/walltime
@@ -63,7 +63,7 @@ mkdir -p "$WORK_DIR"
 echo "=== $(date -Iseconds) job $SLURM_JOB_ID starting on $SLURMD_NODENAME; TRAJ_ROOT=$TRAJ_ROOT WORK_DIR=$WORK_DIR ==="
 
 # Step 2: per-clip QC, unless the CSV is already newer than the manifest it was built from
-if [ -n "${RERUN_QC:-}" ] || [ ! -f "$QC_CSV" ] || [ "$TRAJ_ROOT/manifest.jsonl" -nt "$QC_CSV" ]; then
+if [ -n "${RERUN_QC:-}" ] || [ ! -f "$QC_CSV" ] || [ "$PIPELINE_DIR/ego_runs.jsonl" -nt "$QC_CSV" ]; then
     echo "=== $(date -Iseconds) step 2: clip_qc.py"
     "$CPU_PY" -m natix_reality.ego.quality --traj_root "$TRAJ_ROOT" --out "$QC_CSV" --workers 32 || { echo "clip_qc.py failed" >&2; exit 1; }
 else
@@ -89,8 +89,8 @@ if [ "$EXIT_CODE" -eq 0 ]; then
     "$CPU_PY" -m natix_reality.ego.integrate_depth_scale --work_dir "$WORK_DIR" --pipeline_dir "$PIPELINE_DIR" --traj_root "$TRAJ_ROOT" --workers 24 \
         || { echo "integration had failures -- NOT updating the manifest" >&2; exit 1; }
     echo "=== the per-clip files in $WORK_DIR are transient (their data is now in the clips' result.npz and the manifest); delete the folder when you no longer need the rerun poses / per-frame scales"
-    echo "=== $(date -Iseconds) step 5: update_manifest_metric_scale.py"
-    "$CPU_PY" -m natix_reality.ego.update_manifest --traj_root "$TRAJ_ROOT" --manifest "$TRAJ_ROOT/manifest.jsonl" --qc_csv "$QC_CSV" \
+    echo "=== $(date -Iseconds) step 5: export (release format)"
+    "$CPU_PY" -m natix_reality.ego.export --traj_root "$TRAJ_ROOT" --qc_csv "$QC_CSV" \
         --metric_manifest "$PIPELINE_DIR/manifest_metric_scale.jsonl" --integration_log "$PIPELINE_DIR/integration_log.jsonl" --workers 24
     echo "=== $(date -Iseconds) all steps done"
     exit 0

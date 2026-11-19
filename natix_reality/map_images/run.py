@@ -75,8 +75,7 @@ from shapely import wkt
 
 from natix_reality.map_images import renderer as ob
 from natix_reality.road_topology import describe as rt
-from natix_reality.ego.gps_osm.gps import load_gps_fixes  # noqa: E402
-from natix_reality.paths import DATASET_ROOT, SAMPLE_MANIFEST as SAMPLES_PARQUET, TRAJ_ROOT  # noqa: E402
+from natix_reality.paths import DATASET_ROOT, RELEASE_ROOT, SAMPLE_MANIFEST as SAMPLES_PARQUET  # noqa: E402
 
 TICKS_PER_S = 10  # path samples per second; one marker dot per second
 
@@ -84,43 +83,22 @@ TICKS_PER_S = 10  # path samples per second; one marker dot per second
 # --------------------------------------------------------------------------------------
 # Locating and loading a clip
 # --------------------------------------------------------------------------------------
-def rel_clip(clip_id: str, dataset_root: str) -> str:
-    """Dataset-relative clip path: real manifests hold absolute paths under the dataset root, synthetic ones relative paths."""
-    return clip_id.replace(dataset_root.rstrip("/") + "/", "", 1)
+def recording_files(recording: str):
+    """(session, time folder) of a recording path `<session>/<HH-MM-SS>/FRONT_FOLDER/<video>.mp4`."""
+    parts = Path(recording).parts
+    return "/".join(parts[:-3]), parts[-3]
 
 
-def clip_files(clip_id: str, dataset_root: str):
-    """-> (session_rel, time, zip/dir-relative inner path of result.npz, gps csv path)."""
-    rel = Path(rel_clip(clip_id, dataset_root)).parts  # [Country, (State,) date, session, time, FRONT_FOLDER, f.mp4]
-    session_rel = "/".join(rel[:-3])
-    time_dir, stem = rel[-3], Path(rel[-1]).stem
-    return session_rel, time_dir, f"{time_dir}/FRONT_FOLDER/{stem}/result.npz", str(Path(clip_id).with_suffix(".csv"))
-
-
-def clip_utm_crs(npz, csv_path: str):
-    """UTM zone the clip's poses are in: from the GPS csv next to the video for real clips; synthetic clips have none and
-    record it in gps_fusion_json."""
-    if Path(csv_path).exists():
-        return load_gps_fixes(csv_path)["utm_crs"]
-    epsg = json.loads(str(npz["gps_fusion_json"])).get("utm_epsg") if "gps_fusion_json" in npz else None
-    if not epsg:
-        raise ValueError("no GPS csv and no utm_epsg in the result")
-    return CRS.from_epsg(int(epsg))
-
-
-def load_result(traj_root: str, session_rel: str, inner: str):
-    """result.npz of a clip from a loose session directory or its packed .zip; None if neither exists."""
-    loose = Path(traj_root) / session_rel / inner
-    if loose.exists():
-        return np.load(loose)
-    z = Path(traj_root) / (session_rel + ".zip")
-    if z.exists():
-        with zipfile.ZipFile(z) as zf:
-            try:
-                return np.load(io.BytesIO(zf.read(inner)))
-            except KeyError:
-                return None
-    return None
+def load_trajectory(release_root: str, session: str, time_dir: str):
+    """The release npz of a recording (`<release_root>/<session>.zip`, member `<time folder>.npz`); None if missing."""
+    z = Path(release_root) / (session + ".zip")
+    if not z.exists():
+        return None
+    with zipfile.ZipFile(z) as zf:
+        try:
+            return np.load(io.BytesIO(zf.read(time_dir + ".npz")))
+        except KeyError:
+            return None
 
 
 # --------------------------------------------------------------------------------------
@@ -138,12 +116,12 @@ class ClipPath:
     def __init__(self, npz, utm_crs):
         fid, fps = np.asarray(npz["frame_ids"], float), float(npz["extraction_fps"])
         t = (fid - 1.0) / fps                                    # keyframes are irregular in time (0.1-1.1 s apart)
-        P = npz["fused_poses"]
+        P = npz["poses"]
         keep = np.concatenate([[True], np.diff(t) > 1e-6])
         self.t, self.t0_clip, self.t1_clip = t[keep], t[keep][0], t[keep][-1]
         self.fE = PchipInterpolator(self.t, P[keep, 0, 3])
         self.fN = PchipInterpolator(self.t, P[keep, 2, 3])
-        self.route = wkt.loads(str(npz["matched_route_wkt"])) if "matched_route_wkt" in npz else None
+        self.route = wkt.loads(str(npz["route_wkt"])) if "route_wkt" in npz else None
         self.route_ok = False
         if self.route is not None and "snapped" in npz and not self.route.is_empty:
             s = np.array([self.route.project(shapely.Point(x, y)) for x, y in np.asarray(npz["snapped"])[keep]])
@@ -213,15 +191,15 @@ def process_clip(row, samples, a, files, texts):
     appended to `files` as (zip entry name, bytes), the route descriptions to `texts` (osm_route_text.describe_route)."""
     mr = _R["mr"]
     skipped, records, unplottable = collections.Counter(), [], []
-    session_rel, time_dir, inner, csv_path = clip_files(row["clip_id"], a["dataset_root"])
-    npz = load_result(a["traj_root"], session_rel, inner)
-    if npz is None or "fused_poses" not in npz:
+    session_rel, time_dir = recording_files(row["recording"])
+    npz = load_trajectory(a["release_root"], session_rel, time_dir)
+    if npz is None:
         skipped["no_result"] += 1
         return records, skipped, unplottable
     try:
-        cp = ClipPath(npz, clip_utm_crs(npz, csv_path))
-    except Exception:                                            # no GPS csv / no real fixes / degenerate route
-        skipped["no_gps_or_bad_result"] += 1
+        cp = ClipPath(npz, CRS.from_epsg(int(npz["utm_epsg"])))
+    except Exception:                                            # no UTM zone / degenerate route
+        skipped["bad_result"] += 1
         return records, skipped, unplottable
     option = a["path"]
     if option == "map_matched" and not cp.route_ok:
@@ -233,8 +211,8 @@ def process_clip(row, samples, a, files, texts):
         if n_made >= a["max_per_clip"]:
             break
         t0 = float(smp["start_s"])                               # start frame of the sample, on the video's own clock
-        # the poses must cover the sample's whole window: the horizon, or the chunk's own length for a tail chunk (< 5 s)
-        hz = min(a["horizon"], smp.get("chunk_s", a["horizon"]))
+        # the poses must cover the sample's whole window
+        hz = a["horizon"]
         if t0 < cp.t0_clip - 1e-6 or t0 + hz > cp.t1_clip + 1e-6:
             skipped["outside_pose_range"] += 1                   # poses do not cover this sample's window
             continue
@@ -247,14 +225,14 @@ def process_clip(row, samples, a, files, texts):
         if option != "none" and a["gate_mean"] > 0:
             if not cp.route_ok:
                 skipped["unplottable_no_route"] += 1
-                unplottable.append(dict(clip_id=row["clip_id"], sample_id=smp["sample_id"], t0_s=round(t0, 2),
+                unplottable.append(dict(recording=row["recording"], sample_id=smp["sample_id"], t0_s=round(t0, 2),
                                         reason="no_usable_route"))
                 continue
             d = np.hypot(*(cp.predicted(tau) - cp.map_matched(tau)).T)
             err_mean, err_max = float(d.mean()), float(d.max())
             if err_mean > a["gate_mean"] or err_max > a["gate_max"]:
                 skipped["unplottable_snippet_error"] += 1
-                unplottable.append(dict(clip_id=row["clip_id"], sample_id=smp["sample_id"], t0_s=round(t0, 2),
+                unplottable.append(dict(recording=row["recording"], sample_id=smp["sample_id"], t0_s=round(t0, 2),
                                         reason="snippet_error", err_mean_m=round(err_mean, 2),
                                         err_max_m=round(err_max, 2)))
                 continue
@@ -272,8 +250,6 @@ def process_clip(row, samples, a, files, texts):
             skipped["no_heading"] += 1
             continue
         name = f"{time_dir}_s{int(smp['sample_index']):04d}"     # entry names inside the session zip
-        if "video_start_frame" in smp:                           # shifted-eval chunk: sample_index repeats per chunk / eval set
-            name = f"{time_dir}_f{smp['video_start_frame']:06d}_{hashlib.sha1(smp['sample_id'].encode()).hexdigest()[:8]}"
         lon0, lat0 = cp.to_ll.transform(*path[0])
         length = float(np.hypot(*np.diff(path, axis=0).T).sum())
         traj = None
@@ -300,14 +276,14 @@ def process_clip(row, samples, a, files, texts):
         if route is not None:
             texts.append(dict(name=name + a["ext"], sample_id=smp["sample_id"], caption=rt.caption(route), caption_no_motion=rt.caption(route, ego_motion=False), **route))
         records.append(dict(
-            image=f"{session_rel}.zip::{name}{a['ext']}", clip_id=row["clip_id"], sample_id=smp["sample_id"],
+            image=f"{session_rel}.zip::{name}{a['ext']}", recording=row["recording"], sample_id=smp["sample_id"],
             sample_index=int(smp["sample_index"]), start_frame=int(smp["start_frame"]), t0_s=round(t0, 2), path=option,
             lat=lat0, lon=lon0, heading_deg=round(heading, 2), region=o["meta"]["country"],
             drive_side=o["meta"]["drive_side"], path_length_m=round(length, 1),
             mean_speed_kmh=round(length / hz * 3.6, 1) if option != "none" else None,
             path_drawn=traj is not None, n_features=o["meta"]["n_features"],
             path_turn_deg=_turn_deg(path),
-            map_match_error_mean_m=(row.get("gps_fusion") or {}).get("map_match_error_mean_m"),
+            map_match_error_mean_m=(row.get("map_match_error_m") or {}).get("mean"),
             snippet_err_mean_m=None if err_mean is None else round(err_mean, 2),
             snippet_err_max_m=None if err_max is None else round(err_max, 2),
             caption=None if route is None else texts[-1]["caption"],
@@ -364,12 +340,12 @@ def main():
     ap.add_argument("--osm-data", required=True, help="prepared map root (osm_bev.py prepare; needs _regions.json)")
     ap.add_argument("--out", required=True, help="output root (one zip per session plus index/unplottable/done files)")
     ap.add_argument("--path", choices=["map_matched", "predicted", "none"], default="predicted")
-    ap.add_argument("--manifest", nargs="+", default=[f"{TRAJ_ROOT}/manifest.jsonl"],
-                    help="trajectory manifest(s) (pose_source per clip); the synthetic dataset has one per region")
+    ap.add_argument("--recordings", default=f"{RELEASE_ROOT}/recordings.jsonl",
+                    help="recordings.jsonl of the ego-trajectory export (only the placed recordings are used)")
     ap.add_argument("--samples", default=SAMPLES_PARQUET,
                     help="sample manifest: one row per 5 s training sample; the map is drawn at each row's start frame")
     ap.add_argument("--dataset-root", default=DATASET_ROOT)
-    ap.add_argument("--traj-root", default=TRAJ_ROOT)
+    ap.add_argument("--release-root", default=RELEASE_ROOT, help="folder with the release session zips")
     ap.add_argument("--countries", nargs="*", help="e.g. Switzerland Japan 'United States'")
     ap.add_argument("--limit-clips", type=int, help="process only the first N clips (in seeded hash order)")
     ap.add_argument("--seed", type=int, default=0, help="seed of the stable clip ordering used by --limit-clips")
@@ -402,49 +378,26 @@ def main():
     if a.text_only and a.no_text:
         ap.error("--text-only and --no-text exclude each other")
 
-    rows = [json.loads(l) for m in a.manifest for l in open(m)]
-    rows = [r for r in rows if r.get("pose_source") in ("fused", "synthetic")]
+    rows = [json.loads(l) for l in open(a.recordings)]
+    rows = [r for r in rows if r["status"] == "placed"]
     if a.countries:
         keep = tuple(f"{c}/" for c in a.countries)
-        rows = [r for r in rows if rel_clip(r["clip_id"], a.dataset_root).startswith(keep)]
+        rows = [r for r in rows if r["recording"].startswith(keep)]
     if a.max_map_match_error_m is not None:
-        rows = [r for r in rows
-                if ((r.get("gps_fusion") or {}).get("map_match_error_mean_m") or 1e9) <= a.max_map_match_error_m]
-    # stable sample: order clips by a hash of (seed, clip_id), not a shuffle of the manifest, so the selection does not
-    # change when other jobs add/modify manifest rows (the manifest is rewritten by the QC / metric-scale steps)
-    rows.sort(key=lambda r: hashlib.sha1(f"{a.seed}:{r['clip_id']}".encode()).hexdigest())
+        rows = [r for r in rows if ((r.get("map_match_error_m") or {}).get("mean") or 1e9) <= a.max_map_match_error_m]
+    # stable sample: order recordings by a hash of (seed, recording), not a shuffle, so the selection does not change
+    # when other recordings are added
+    rows.sort(key=lambda r: hashlib.sha1(f"{a.seed}:{r['recording']}".encode()).hexdigest())
     if a.limit_clips:
         rows = rows[:a.limit_clips]
-    keep = {rel_clip(r["clip_id"], a.dataset_root) for r in rows}
-    clip_col = "source_video_path" if "source_video_path" in pq.read_schema(a.samples).names else "source_clip_path"
-    # shifted_eval manifests (natix) cut chunks out of LONG clips made of several consecutive videos: start_s / sample_index
-    # count from the chunk start and source_video_path is only the clip's first video. `segments` says which video holds which
-    # chunk frames (video_start_frame = frame in that video's 24 fps resample). The chunk is placed at its first frame:
-    # video = segments[0] (skipped when the first frame has no GT), t0 = video_start_frame / fps.
-    names = pq.read_schema(a.samples).names
-    shifted = "segments" in names
-    cols = ["sample_id", clip_col, "sample_index", "start_frame", "start_s"] + (["clip_start_frame", "fps", "segments"] if shifted else [])
-    if shifted and "num_frames" in names:
-        cols.append("num_frames")                                # a chunk shorter than 5 s (tail chunk) gets its own, shorter horizon
+    keep = {r["recording"] for r in rows}
+    cols = ["sample_id", "source_video_path", "sample_index", "start_frame", "start_s"]
     t = pq.read_table(a.samples, columns=cols)
     by = collections.defaultdict(list)
-    n_no_gt_start = 0
-    for i, (sid, vp, si, sf, ss) in enumerate(zip(*(t[c].to_pylist() for c in cols[:5]))):
-        smp = dict(sample_id=sid, sample_index=si, start_frame=sf, start_s=ss, clip_start_frame=0)
-        if shifted:
-            seg = (t["segments"][i].as_py() or [None])[0]
-            if seg is None or seg["chunk_frame_start"] != 0:
-                n_no_gt_start += 1                               # no ground truth at the chunk's first frame
-                continue
-            vp = seg["video_path"]
-            smp.update(clip_start_frame=int(t["clip_start_frame"][i].as_py()),
-                       start_s=seg["video_start_frame"] / float(t["fps"][i].as_py()), video_start_frame=seg["video_start_frame"])
-            if "num_frames" in cols:                             # N frames last (N - 1) / fps s
-                smp["chunk_s"] = (int(t["num_frames"][i].as_py()) - 1) / float(t["fps"][i].as_py())
-        if vp in keep:
-            by[vp].append(smp)
-    if n_no_gt_start:
-        print(f"{n_no_gt_start} chunks skipped: no GT at the chunk's first frame", flush=True)
+    for sid, vp, si, sf, ss in zip(*(t[c].to_pylist() for c in cols)):
+        rec = vp.replace(a.dataset_root.rstrip("/") + "/", "", 1)
+        if rec in keep:
+            by[rec].append(dict(sample_id=sid, sample_index=si, start_frame=sf, start_s=ss))
     n_samples = sum(len(v) for v in by.values())
     print(f"{len(rows)} fused clips selected -> {n_samples} samples in {a.samples}; path={a.path}; horizon={a.horizon}s",
           flush=True)
@@ -459,7 +412,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if not a.no_text and not a.text_only:
         text_out.mkdir(parents=True, exist_ok=True)
-    args = dict(text_out=str(text_out), path=a.path, out=a.out, dataset_root=a.dataset_root, traj_root=a.traj_root, horizon=a.horizon,
+    args = dict(text_out=str(text_out), path=a.path, out=a.out, release_root=a.release_root, horizon=a.horizon,
                 ext=".webp" if a.format == "webp" else ".png", png_level=a.png_level,
                 gate_mean=a.max_snippet_error_m, gate_max=a.max_snippet_max_error_m, max_per_clip=a.max_per_clip,
                 save_mask=a.save_mask, save_map_only=a.save_map_only, text=not a.no_text or a.text_only,
@@ -467,10 +420,9 @@ def main():
     # session jobs: all selected clips of one session together (one zip per session)
     by_session = collections.defaultdict(list)
     for r in rows:
-        key = rel_clip(r["clip_id"], a.dataset_root)
-        smp = sorted(by.get(key, []), key=lambda x: (x.get("video_start_frame", 0), x["sample_index"]))
+        smp = sorted(by.get(r["recording"], []), key=lambda x: x["sample_index"])
         if smp:
-            by_session[clip_files(r["clip_id"], a.dataset_root)[0]].append((r, smp))
+            by_session[recording_files(r["recording"])[0]].append((r, smp))
     si, sn = (int(v) for v in a.shard.split("/"))
     tag = "" if sn == 1 else f".shard{si}of{sn}"
     sessions = sorted(k for k in by_session if int(hashlib.sha1(k.encode()).hexdigest(), 16) % sn == si)

@@ -1,7 +1,8 @@
-"""Cross-check, adjudication, pose_source and row normalization (natix_reality/ego/update_manifest.py). CPU only."""
+"""Cross-check, adjudication, pose_source and the release row / arrays (natix_reality/ego/export.py). CPU only."""
+import numpy as np
 import pytest
 
-from natix_reality.ego import update_manifest as U
+from natix_reality.ego import export as U
 
 
 def depth_record(scale, iqr=0.1, n=50, p25=None, p75=None):
@@ -63,12 +64,12 @@ class TestAdjudicate:
 
 
 def row(route, scale_reason=None, verdict=None, adjudication=None, source=None, reason=None, status=None, slam_reason=None):
-    return U.normalize_row({
+    return {
         "clip_id": "x.mp4", "ok": True,
         "qc": dict(route=route, scale_reason=scale_reason, slam_reason=slam_reason),
         "metric_scale": dict(source=source, reason=reason, status=status),
         "scale_check": dict(verdict=verdict, adjudication=adjudication),
-    })
+    }
 
 
 class TestPoseSource:
@@ -90,27 +91,6 @@ class TestPoseSource:
         assert U.pose_source(r) == expected
 
 
-class TestNormalizeRow:
-    def test_all_schema_keys_always_present(self):
-        r = U.normalize_row({"clip_id": "x.mp4", "ok": True})
-        assert list(r)[:len(U.TOP_KEYS)] == list(U.TOP_KEYS)
-        assert set(r["gps_fusion"]) == set(U.GPS_FUSION_KEYS)
-        assert set(r["metric_scale"]) == set(U.METRIC_SCALE_KEYS)
-        assert set(r["scale_check"]) == set(U.SCALE_CHECK_KEYS)
-        assert all(v is None for v in r["scale_check"].values())
-
-    def test_dropped_keys_removed_and_unknown_kept(self):
-        r = U.normalize_row({"clip_id": "x", "gpu": 1, "pid": 2, "fixed_intrinsics_inferred": True, "extra": 5})
-        assert "gpu" not in r and "pid" not in r and "fixed_intrinsics_inferred" not in r
-        assert r["extra"] == 5 and list(r)[-1] == "extra"
-
-    def test_depth_scale_gets_transferred_false(self):
-        r = U.normalize_row({"clip_id": "x", "metric_scale": {"source": "metric_depth", "scale": 1.0}})
-        assert r["metric_scale"]["scale_transferred"] is False
-
-    def test_idempotent(self):
-        r = row("needs_scale_check", verdict="confirmed")
-        assert U.normalize_row(r) == r
 
 
 class TestMetricScaleEntry:
@@ -154,7 +134,7 @@ class TestMetricScaleEntry:
 
 class TestUpdateRow:
     def base(self):
-        return U.normalize_row({"clip_id": "x.mp4", "ok": True, "scale_check": {"verdict": "stale"}})
+        return {"clip_id": "x.mp4", "ok": True, "scale_check": {"verdict": "stale"}}
 
     def test_qc_rejects_gps_scale(self):
         r = self.base()
@@ -169,13 +149,72 @@ class TestUpdateRow:
         assert cat == "gps_fusion" and (r["pose_source"], r["pose_source_reason"]) == ("fused", "gps_fusion")
 
     def test_row_without_qc_gets_no_pose_source(self):
-        r = {"clip_id": "x.mp4", "ok": True}  # as written by batch_infer, before normalize_row
+        r = {"clip_id": "x.mp4", "ok": True}  # as written by batch.py
         U.update_row(r, None, "v1", None, None, None, False)
         assert "qc" not in r and "pose_source" not in r and r["metric_scale"]["status"] == "not_attempted"
 
-    def test_write_provenance(self, tmp_path):
-        U.write_provenance(tmp_path / "qc_config.json", [{"pose_source": "fused"}], {"qc_version": "v1"},
-                           {"gps_fusion": 1})
-        import json
-        cfg = json.load(open(tmp_path / "qc_config.json"))
-        assert cfg["rows"] == 1 and cfg["pose_source_counts"] == {"fused": 1} and cfg["qc"] == {"qc_version": "v1"}
+
+class TestReleaseRow:
+    DS = U.DATASET_ROOT
+
+    def internal(self, source, reason, **extra):
+        r = {"clip_id": self.DS + "Austria/2025-08-22/s_1/16-44-49/FRONT_FOLDER/FRONT_x.mp4", "ok": True,
+             "fixed_intrinsics": True, "pose_source": source, "pose_source_reason": reason,
+             "qc": {"n_keyframes": 200, "fused_over_gps_len": 0.98, "fused_max_window_mps": 6.5},
+             "metric_scale": {"source": "gps_fusion", "scale": 9.4},
+             "gps_fusion": {"region_used": "/x/_osm_extracts/Croatia.osm.pbf", "map_match_error_mean_m": 2.3,
+                            "map_match_error_max_m": 7.7}}
+        r.update(extra)
+        return r
+
+    def test_placed(self):
+        o = U.release_row(self.internal("fused", "gps_fusion"))
+        assert o["recording"] == "Austria/2025-08-22/s_1/16-44-49/FRONT_FOLDER/FRONT_x.mp4"
+        assert (o["status"], o["scale"], o["scale_source"], o["failure_reason"]) == ("placed", 9.4, "gps", None)
+        assert o["osm_region"] == "Croatia" and o["map_match_error_m"] == {"mean": 2.3, "max": 7.7}
+        assert o["checks"]["depth_check"] is None and o["calibrated"] is True and o["n_keyframes"] == 200
+
+    def test_scaled_has_no_position_on_the_map(self):
+        o = U.release_row(self.internal("metric", "no_fused_poses", metric_scale={"source": "metric_depth", "scale": 3.0}))
+        assert (o["status"], o["scale"], o["scale_source"]) == ("scaled", 3.0, "depth")
+        assert o["osm_region"] is None and o["map_match_error_m"] is None
+
+    def test_cross_check_is_reported(self):
+        o = U.release_row(self.internal("fused", "gps_confirmed_by_depth", scale_check={"ratio": 1.1, "verdict": "confirmed"}))
+        assert o["checks"]["depth_gps_ratio"] == 1.1 and o["checks"]["depth_check"] == "confirmed"
+
+    def test_static_and_failed(self):
+        s = U.release_row(self.internal("static", "stationary"))
+        assert (s["status"], s["failure_reason"], s["scale"]) == ("static", None, None)
+        f = U.release_row(self.internal("none", "slam_jump"))
+        assert (f["status"], f["failure_reason"], f["scale"]) == ("failed", "slam_jump", None)
+
+    def test_run_without_qc_is_failed(self):
+        r = self.internal("fused", "x")
+        r.pop("pose_source"), r.pop("pose_source_reason")
+        o = U.release_row(r)
+        assert (o["status"], o["failure_reason"]) == ("failed", "processing_error")
+
+
+class TestReleaseNpz:
+    def work(self):
+        import io
+        P = np.tile(np.eye(4), (3, 1, 1))
+        buf = io.BytesIO()
+        np.savez(buf, frame_ids=np.arange(3.0), extraction_fps=np.asarray(10.0), slam_poses=P, fused_poses=P * 2,
+                 metric_poses=P * 3, matched_route_wkt=np.asarray("LINESTRING (0 0, 1 1)"), snapped=np.zeros((3, 2)))
+        buf.seek(0)
+        return np.load(buf)
+
+    def test_placed_uses_fused_poses_and_keeps_route(self):
+        f = U.release_npz_fields(self.work(), "placed", 32632)
+        assert f["poses"][0, 0, 0] == 2 and set(f) == {"frame_ids", "extraction_fps", "poses", "slam_poses",
+                                                          "route_wkt", "snapped", "utm_epsg"}
+
+    def test_scaled_uses_metric_poses_without_route(self):
+        f = U.release_npz_fields(self.work(), "scaled", None)
+        assert f["poses"][0, 0, 0] == 3 and "route_wkt" not in f and "utm_epsg" not in f
+
+    def test_static_and_failed_have_no_trajectory(self):
+        assert U.release_npz_fields(self.work(), "static", None) is None
+        assert U.release_npz_fields(self.work(), "failed", None) is None
