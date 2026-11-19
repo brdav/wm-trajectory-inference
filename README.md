@@ -15,7 +15,6 @@ Below are the commands used to process Natix:
 | Process every source video in the dataset's sample manifest (self-resubmitting until done, packs the output into session zips at the end) | `sbatch scripts/slam/run_full_dataset.sbatch` |
 | Then: QC, depth-based metric scale for clips without a usable GPS scale, merge into `result.npz` + `manifest.jsonl` | `sbatch scripts/metric_scale/run_metric_scale.sbatch` |
 | Download OSM road-network extracts (once, and for any new country, before GPS fusion) | `python scripts/setup/download_osm_extracts.py --out_dir <dir>` |
-| Take a packed session apart again to edit it | `python scripts/tools/unpack_sessions.py ...` |
 
 New data? See [Processing new data](#processing-new-data).
 
@@ -34,9 +33,7 @@ The cluster paths live in one place, `vggt_slam/paths.py`, overridable by those 
 
 ## Repository layout
 
-`vggt_slam/` is the library, `scripts/` the pipeline, `docs/` reference documentation, and `memory/` dated
-measurements and investigation notes (validation results, dataset snapshots, rationale for thresholds) that are
-deliberately kept out of the docs and the code comments; see [memory/README.md](memory/README.md).
+`vggt_slam/` is the library, `scripts/` the pipeline, and `docs/` reference documentation.
 
 ## Scripts layout
 
@@ -50,12 +47,8 @@ scripts/metric_scale/               stages 2-5: QC, depth-based scale, merge int
 scripts/slurm_common.sh              shared preamble of the two pipeline sbatch files (paths, environment, self-resubmission)
 scripts/setup/
   download_osm_extracts.py            OSM road extracts for GPS fusion (once, and for any new country)
-scripts/tools/                      maintenance and visualization, not needed to process data
-  unpack_sessions.py                  restore a packed session zip to a loose folder
-  refuse_gps.py                       rerun GPS fusion only, on already processed clips
-  overlay_trajectory_on_video.py      draw a clip's future trajectory onto its video
 scripts/osm_maps/                   separate product: ego-centred OSM map images for the clips (consumes the fused trajectories)
-  osm_bev.py  make_osm_maps.py  make_osm_report.py  run_osm_prepare.sbatch  run_osm_maps.sbatch
+  osm_bev.py  make_osm_maps.py  run_osm_prepare.sbatch  run_osm_maps.sbatch
 scripts/satellite/                  separate product: aerial image crops for the same samples as the OSM maps (open orthophotos only)
   sources.py  fetch_tiles.py  run_fetch_tiles.sbatch  make_sat_images.py  run_sat_images.sbatch  render_sat.py  LICENSES.md (+ tiles, cog, sheets, import_tiles, summarize_images)
 ```
@@ -160,8 +153,7 @@ outcome so consumers never need to re-derive it:
 | 4 | Merge into clip files | `integrate_metric_scale.py` | adds `metric_scale`, `metric_poses`, `metric_scale_json` to the clip's own `result.npz` (inside the session zips) |
 | 5 | Merge into manifest | `update_manifest_metric_scale.py` | adds `qc`, `metric_scale`, `scale_check`, `pose_source`, `pose_source_reason` to every `manifest.jsonl` row |
 
-Stages 2-5 are `scripts/metric_scale/run_metric_scale.sbatch`. QC routes (`scripts/metric_scale/clip_qc.py`; thresholds are in the script,
-their evidence in [memory/qc-thresholds-rationale.md](memory/qc-thresholds-rationale.md)):
+Stages 2-5 are `scripts/metric_scale/run_metric_scale.sbatch`. QC routes (`scripts/metric_scale/clip_qc.py`; thresholds are in the script):
 
 - `ego_failed`: SLAM itself is unusable: a jump/divergence, or < 4 keyframes in a clip that did move.
 - `static`: < 4 keyframes **and** the raw GPS fixes span < 30 m, i.e. the vehicle barely moved. Not a failure;
@@ -186,8 +178,7 @@ The cross-check (`scale_check` in the manifest) compares the depth scale with th
 0.8-1.25 `confirmed`, 0.67-0.8 or 1.25-1.5 `ambiguous`, outside 0.67-1.5 `contradicted`, `unavailable` without a
 usable depth scale. Clips stay `fused` unless contradicted; for a contradicted clip neither estimate is trusted
 (`pose_source` `none`), except when GPS fit and GPS length outvote the depth scale. Rules in detail:
-`scripts/metric_scale/update_manifest_metric_scale.py`; how well it works and clip counts per category:
-[memory/qc-validation.md](memory/qc-validation.md), [memory/dataset-snapshot-2026-10.md](memory/dataset-snapshot-2026-10.md).
+`scripts/metric_scale/update_manifest_metric_scale.py`.
 
 The full manifest schema and notes on using the fields: [docs/manifest-schema.md](docs/manifest-schema.md).
 
