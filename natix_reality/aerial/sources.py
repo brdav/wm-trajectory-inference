@@ -10,18 +10,25 @@ Source kinds (`kind`):
   "wms"      WMS GetMap of the tile's web-mercator bounding box, 256 px
   "sheets"   bulk GeoTIFF sheets listed in a WFS index, downloaded once (sheets.py)
   "cog"      cloud-optimised GeoTIFFs found through a STAC API, read with rasterio (cog.py)
-  "imported" tile caches fetched elsewhere and brought into the cache by import_tiles.py (nothing to download)
+  "arcgis"   ArcGIS tile cache with its own grid and coordinate system, resampled onto the web-mercator grid (native.py)
+  "geotiffs" bulk GeoTIFFs that the user downloads once into <cache>/_sheets/<source>/ (geotiffs.py)
 
 Optional fields:
   `poly`       Geofabrik path of the area a source serves, e.g. one German state
   `bbox`       (west, south, east, north) of the area a partial source (one city or province) serves
   `crop_left`  (wms only) the service burns a text strip into the left edge of every image; the tile is requested with
                that many extra columns on the left, which are cut off again
-  `year`, `gsd_m`, `note`  acquisition year and effective resolution of imported sources
+  `crs`        (wms) the service is asked in this coordinate system instead of web mercator and the answer is
+               resampled onto the tile grid (native.py); (geotiffs) the coordinate system of the files, overriding
+               the one they declare
+  `key_env`    (wms) name of the environment variable that holds the personal access key of the service; the URL
+               has an {authkey} placeholder. Without the variable the source is skipped
+  `year`, `gsd_m`, `note`  acquisition year, effective resolution and remarks
 
 A region lists its sources in priority order (the order of SOURCES). A source without `poly` and `bbox` is tried for
 every tile of its region; a tile comes from the first source that has it.
 """
+import os
 import urllib.request
 from pathlib import Path
 
@@ -33,16 +40,19 @@ ZOOM = 18
 GEOFABRIK = "https://download.geofabrik.de"
 
 
-def wms(base, layer, fmt="image/jpeg", ver="1.3.0", pad=0):
-    """GetMap URL template for a 256 px tile; pad > 0 asks for `pad` extra columns on the left (see `crop_left`)."""
-    crs = "CRS" if ver == "1.3.0" else "SRS"
-    return (f"{base}?SERVICE=WMS&VERSION={ver}&REQUEST=GetMap&LAYERS={layer}&STYLES=&{crs}=EPSG:3857&BBOX={{bbox}}"
-            f"&WIDTH={256 + pad}&HEIGHT=256&FORMAT={fmt}")
+def wms(base, layer, fmt="image/jpeg", ver="1.3.0", pad=0, crs="EPSG:3857", extra=""):
+    """GetMap URL template for a 256 px tile; pad > 0 asks for `pad` extra columns on the left (see `crop_left`).
+
+    tile_url (or native.py, for a native `crs`) fills in {bbox}, the request size {width} x {height} and {authkey}."""
+    crs_param = "CRS" if ver == "1.3.0" else "SRS"
+    size = "WIDTH={width}&HEIGHT={height}" if crs != "EPSG:3857" else f"WIDTH={256 + pad}&HEIGHT=256"
+    return (f"{base}?SERVICE=WMS&VERSION={ver}&REQUEST=GetMap&LAYERS={layer}&STYLES=&{crs_param}={crs}&BBOX={{bbox}}"
+            f"&{size}&FORMAT={fmt}{extra}")
 
 
 SOURCES = {
     "swisstopo": dict(
-        kind="xyz", regions=["Switzerland"], license="swisstopo OGD",
+        kind="xyz", regions=["Switzerland", "Liechtenstein"], license="swisstopo OGD",
         url="https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.swissimage/default/current/3857/{z}/{x}/{y}.jpeg"),
     "basemap_at": dict(
         kind="xyz", regions=["Austria"], license="CC BY 4.0",
@@ -162,32 +172,54 @@ SOURCES = {
         kind="wms", regions=["Italy"], bbox=(9.7, 42.3, 12.4, 44.5), crop_left=24, license="CC BY 4.0 (RNDT record)",
         url=wms("https://www502.regione.toscana.it/ows_ofc/com.rt.wms.RTmap/wms?map=owsofc_rt&", "rt_ofc.5k23.32bit",
                 pad=24)),
-    # tile caches fetched elsewhere and brought in by import_tiles.py; AGEA flights 2022-2024 are CC BY 4.0
-    "li_swisstopo": dict(kind="imported", regions=["Liechtenstein"], year="latest", gsd_m=0.10,
-                         license="swisstopo OGD"),
-    "it_trento_pat2015": dict(kind="imported", regions=["Italy"], year=2015, gsd_m=0.20,
-                              license="CC BY 4.0 (PAT metadata record)"),
-    "it_veneto_agea2024": dict(kind="imported", regions=["Italy"], year=2024, gsd_m=0.20,
-                               license="AGEA CC BY 4.0 (regional WMS copy)"),
-    "it_emiliaromagna_agea2023": dict(kind="imported", regions=["Italy"], year=2023, gsd_m=0.20,
-                                      license="AGEA CC BY 4.0 (regional WMS copy)"),
-    "it_lazio_agea2023": dict(kind="imported", regions=["Italy"], year=2023, gsd_m=0.20,
-                              license="AGEA CC BY 4.0 (regional WMS copy)"),
-    "hr_dgu2024": dict(kind="imported", regions=["Croatia"], year=2024, gsd_m=0.50,
-                       license="Otvorena dozvola (DGU registered WMS)"),
-    "hr_dgu2023": dict(kind="imported", regions=["Croatia"], year=2023, gsd_m=0.50,
-                       license="Otvorena dozvola (DGU registered WMS)"),
-    "ro_mapn2020": dict(
-        kind="imported", regions=["Romania"], year="2017-2020", gsd_m=1.5,
-        license="CC BY 4.0 (data.gov.ro record, MApN / AIGA)",
-        note="data.gov.ro 'Ortoimagini scara 1:5000 pentru teritoriul Romaniei', GeoTIFF "
-             "1.5 m EPSG:31700; native 1.5 m, so the 0.5 m/px crops are ~3x upsampled (blurry); tiles at z17, "
-             "upsampled to z18"),
+    # Italy: further regional flights (AGEA flights 2022-2024 are CC BY 4.0); `bbox` limits the requests to the region
+    "it_trento_pat2015": dict(
+        kind="wms", regions=["Italy"], bbox=(10.4, 45.65, 11.95, 46.55), year=2015, gsd_m=0.20,
+        license="CC BY 4.0 (PAT metadata record)",
+        url=wms("https://siat.provincia.tn.it/geoserver/stem/ecw-rgb-2015/wms", "ecw-rgb-2015", ver="1.1.1")),
+    "it_veneto_agea2024": dict(
+        kind="wms", regions=["Italy"], bbox=(10.6, 44.75, 13.15, 46.7), year=2024, gsd_m=0.20,
+        license="AGEA CC BY 4.0 (regional WMS copy)", crs="EPSG:32632",
+        url=wms("https://idt2-geoserver.regione.veneto.it/geoserver/ows", "rv:ortofoto_agea_2024", ver="1.1.1",
+                crs="EPSG:32632")),
+    "it_emiliaromagna_agea2023": dict(
+        kind="wms", regions=["Italy"], bbox=(9.15, 43.7, 12.85, 45.15), year=2023, gsd_m=0.20,
+        license="AGEA CC BY 4.0 (regional WMS copy)",
+        url=wms("https://servizigis.regione.emilia-romagna.it/wms/agea2023_rgb", "Agea2023_RGB", ver="1.1.1")),
+    "it_lazio_agea2023": dict(
+        kind="wms", regions=["Italy"], bbox=(11.4, 40.75, 14.05, 42.85), year=2023, gsd_m=0.20,
+        license="AGEA CC BY 4.0 (regional WMS copy)",
+        url=wms("https://geoportale.regione.lazio.it/geoserver/ows", "geonode:2023_AGEA_25833_COG", ver="1.1.1")),
+    # Croatia: the DGU services need a personal key (free registration at geoportal.dgu.hr); 2024 covers part of the
+    # country, 2023 fills the rest
+    "hr_dgu2024": dict(
+        kind="wms", regions=["Croatia"], year=2024, gsd_m=0.50, key_env="DGU_AUTHKEY",
+        license="Otvorena dozvola (DGU registered WMS)",
+        url=wms("https://geoportal.dgu.hr/services/auth/inspire/orthophoto_2024/wms", "OI.OrthoimageCoverage",
+                ver="1.1.1", extra="&authKey={authkey}")),
+    "hr_dgu2023": dict(
+        kind="wms", regions=["Croatia"], year=2023, gsd_m=0.50, key_env="DGU_AUTHKEY",
+        license="Otvorena dozvola (DGU registered WMS)",
+        url=wms("https://geoportal.dgu.hr/services/auth/inspire/orthophoto_2023/wms", "OI.OrthoimageCoverage",
+                ver="1.1.1", extra="&authKey={authkey}")),
+    # Latvia: the open cache stops at cycle 3 (2007-2008): 1.32 m/px, 512 px tiles in LKS-92 (EPSG:3059), so the crops
+    # (0.5 m/px) are upsampled and blurry
     "lv_lgia": dict(
-        kind="imported", regions=["Latvia"], year="cycle 3", gsd_m=1.32, license="CC BY 4.0 (LGIA open data)",
-        note="LGIA orthophoto cycle 3 (2007-2008), open ArcGIS tile "
-             "cache. The product is 0.5 m/px; the cached level used here is 1.32 m/px (~z16), upsampled 4x to z18, "
-             "so the crops are blurry; gsd_m is that effective resolution, not the native one"),
+        kind="arcgis", regions=["Latvia"], year="cycle 3", gsd_m=1.32, license="CC BY 4.0 (LGIA open data)",
+        url="https://wms.lgia.gov.lv/open/rest/services/OPEN_DATA/Ortofoto3_rgb/MapServer/tile/{level}/{row}/{col}",
+        crs="EPSG:3059", level=9, tile_px=512, origin=(-5120900.0, 3998100.0), resolution=1.3229193125052918),
+    # Romania: bulk GeoTIFFs (10 x 10 km cells, 1.5 m/px, EPSG:31700) from data.gov.ro, to be downloaded by hand
+    # (two zips, 10.9 GB and 9.0 GB) and unpacked into <tile cache>/_sheets/ro_mapn2020/. The files declare the
+    # outdated datum EPSG:4317, which is about 120 m off, hence the override of their coordinate system
+    "ro_mapn2020": dict(
+        kind="geotiffs", regions=["Romania"], year="2017-2020", gsd_m=1.5, crs="EPSG:31700",
+        license="CC BY 4.0 (data.gov.ro record, MApN / AIGA)",
+        downloads=["https://data.gov.ro/dataset/57bdbd9b-ad5f-419c-bdb1-63f3bf7687ac/resource/"
+                   "d8c0aed4-dfeb-416d-9b2e-be2551a31822/download/ortofoto_part1-13_52-50_70.zip",
+                   "https://data.gov.ro/dataset/57bdbd9b-ad5f-419c-bdb1-63f3bf7687ac/resource/"
+                   "8ead172b-08c1-40bf-8fea-44d81f957cb4/download/ortofoto_part2-51_25-87_43.zip"],
+        note="data.gov.ro 'Ortoimagini scara 1:5000 pentru teritoriul Romaniei'; native 1.5 m, so the 0.5 m/px "
+             "crops are ~3x upsampled (blurry)"),
 }
 
 
@@ -226,7 +258,6 @@ ATTRIBUTION = {
     "nls_fi": "Contains data from the National Land Survey of Finland Orthophotos, CC BY 4.0",
     "bolzano": "Provincia Autonoma di Bolzano - Alto Adige",
     "toscana": "Regione Toscana",
-    "li_swisstopo": "(c) swisstopo",
     "it_trento_pat2015": "Provincia autonoma di Trento",
     "it_veneto_agea2024": "AGEA / Regione del Veneto",
     "it_emiliaromagna_agea2023": "AGEA / Regione Emilia-Romagna",
@@ -245,16 +276,26 @@ def sources_of(region: str) -> list[str]:
             if region in s["regions"] or any(region.startswith(p) for p in s.get("prefixes", ()))]
 
 
+def access_key(cfg: dict) -> str:
+    """The personal access key of a source (`key_env`), or "" if the source needs none."""
+    return os.environ[cfg["key_env"]] if cfg.get("key_env") else ""
+
+
+def is_available(cfg: dict) -> bool:
+    """False if the source needs a personal access key that is not set in the environment."""
+    return not cfg.get("key_env") or bool(os.environ.get(cfg["key_env"]))
+
+
 def tile_url(source: str, z: int, x: int, y: int) -> str:
-    """Request URL of tile (x, y) at zoom z of an "xyz" or "wms" source."""
+    """Request URL of tile (x, y) at zoom z of an "xyz" or "wms" source in web mercator."""
     s = SOURCES[source]
-    assert s["kind"] in ("xyz", "wms"), f"{source}: no per-tile url"
+    assert s["kind"] in ("xyz", "wms") and not s.get("crs"), f"{source}: no per-tile url"
     if s["kind"] == "xyz":
         return s["url"].format(z=z, x=x, y=y)
     side = WORLD_M / 2 ** z
     x0, y1 = -WORLD_M / 2 + x * side, WORLD_M / 2 - y * side
     x0 -= s.get("crop_left", 0) * side / 256                # extra columns on the left
-    return s["url"].format(bbox=f"{x0},{y1 - side},{x0 + side},{y1}")
+    return s["url"].format(bbox=f"{x0},{y1 - side},{x0 + side},{y1}", authkey=access_key(s))
 
 
 def _parse_poly(txt):

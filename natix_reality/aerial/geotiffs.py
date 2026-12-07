@@ -1,0 +1,38 @@
+"""Aerial imagery from bulk GeoTIFFs that were downloaded by hand (Romania: MApN / AIGA orthophotos, 1.5 m/px).
+
+The files go into <tile cache>/_sheets/<source>/ (unpacked, in any sub-folders; the download URLs are `downloads` of the
+source in sources.py). The coordinate system the files declare may be wrong: for Romania it is the outdated datum
+EPSG:4317, which puts everything about 120 m off, so the `crs` of the source replaces it. The footprints of the files
+are indexed once (<dir>/_index.json) and painted with cog.paint_tiles.
+"""
+import json
+from pathlib import Path
+
+from natix_reality.aerial import cog
+
+
+def _index(directory: Path, crs: str) -> dict:
+    """{relative path: (west, south, east, north) in degrees} of the GeoTIFFs of `directory`; cached."""
+    cache = directory / "_index.json"
+    files = sorted(str(f.relative_to(directory)) for f in directory.rglob("*") if f.suffix.lower() in (".tif", ".tiff"))
+    index = json.loads(cache.read_text()) if cache.exists() else {}
+    if set(files) - set(index):
+        import rasterio
+        from rasterio.warp import transform_bounds
+        for name in files:
+            if name not in index:
+                with rasterio.open(directory / name) as src:
+                    index[name] = transform_bounds(crs, "EPSG:4326", *src.bounds)
+        cache.write_text(json.dumps(index))
+    return {name: index[name] for name in files}
+
+
+def render_tiles(cache, source: str, cfg: dict, z: int, tiles):
+    """Tiles of a "geotiffs" source -> {(x, y): jpeg bytes or None}."""
+    directory = Path(cache) / "_sheets" / source
+    if not directory.is_dir() or not any(directory.rglob("*.tif")):
+        raise RuntimeError(f"{source}: no GeoTIFFs in {directory}; download and unpack {cfg['downloads']}")
+    west, south, east, north = cog.window_bbox_lonlat(z, tiles)
+    hits = [directory / name for name, (w, s, e, n) in _index(directory, cfg["crs"]).items()
+            if w < east and e > west and s < north and n > south]
+    return cog.paint_tiles(z, tiles, hits, src_crs=cfg["crs"])

@@ -50,12 +50,12 @@ def _items(cfg, bbox, tries=5):
     raise RuntimeError(f"STAC search failed for {bbox}")
 
 
-def paint_tiles(z, tiles, hrefs, quality=90):
+def paint_tiles(z, tiles, hrefs, quality=90, src_crs=None):
     """Cut the tiles [(x, y)] at zoom z out of rasters -> {(x, y): jpeg bytes or None}.
 
     hrefs: iterable (consumed lazily) of rasters, newest first. Each raster is warped to the window of the tiles;
     older ones only fill what newer ones left empty (all-zero = no data). A tile that is mostly empty is None
-    (no imagery)."""
+    (no imagery). `src_crs` replaces the coordinate system the rasters declare."""
     import rasterio
     from rasterio.enums import Resampling
     from rasterio.transform import from_origin
@@ -75,7 +75,7 @@ def paint_tiles(z, tiles, hrefs, quality=90):
             if not todo.any():
                 break
             with rasterio.open(href) as src:
-                with WarpedVRT(src, crs="EPSG:3857", transform=dst, width=w, height=h,
+                with WarpedVRT(src, src_crs=src_crs, crs="EPSG:3857", transform=dst, width=w, height=h,
                                resampling=Resampling.bilinear) as vrt:
                     a = vrt.read([1, 2, 3]).transpose(1, 2, 0)
             ok = todo & a.any(axis=2)                       # raster edges / gaps are 0 in all bands

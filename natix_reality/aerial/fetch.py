@@ -3,8 +3,9 @@
 The tiles are determined from the map index (one record per map image, with the lat/lon of the crop centre): every tile
 touched by the axis-aligned window around any segment is fetched once, however many segments share it. For each region
 the sources of sources.py are tried in priority order; a tile comes from the first source that has imagery for it, and
-tiles a source serves only outside its `poly` / `bbox` are left to the next one. Sources of kind "imported" are not
-downloaded; their cache is brought in by import_tiles.py.
+tiles a source serves only outside its `poly` / `bbox` are left to the next one. A source that needs a personal access
+key (`key_env` in sources.py) is skipped while the environment variable is not set; the "geotiffs" source (Romania)
+needs its files downloaded by hand first (see geotiffs.py).
 
 The work is split per parent tile (one zip) and is resumable: tiles already in the cache are skipped, and a parent
 that fails (a server outage) is reported and picked up by the next run. All requests share one global rate limit.
@@ -24,8 +25,8 @@ import cv2
 import numpy as np
 import requests
 
-from natix_reality.aerial import cog, sheets
-from natix_reality.aerial.sources import SOURCES, ZOOM, sources_of, tile_url, tiles_in_source
+from natix_reality.aerial import cog, geotiffs, native, sheets
+from natix_reality.aerial.sources import SOURCES, ZOOM, is_available, sources_of, tile_url, tiles_in_source
 from natix_reality.aerial.tiles import (
     PARENT_DZ,
     TileCache,
@@ -114,19 +115,29 @@ def read_segments(maps: str, regions: set[str], limit: int | None) -> dict:
 
 def _fetch_parent(cache, src, item, sess, lim):
     """Fetch the tiles `item[1]` of parent `item[0]` from source `src` and merge them into the parent zip."""
-    p, tl = item                                               # tl: tiles not in the parent zip yet
-    kind = SOURCES[src]["kind"]
-    if kind in ("cog", "sheets"):                              # raster sources are painted in blocks
+    p, tl = item                                               # tiles not in the parent zip yet
+    cfg = SOURCES[src]
+    kind = cfg["kind"]
+    if kind in ("cog", "sheets", "geotiffs"):                  # raster sources are painted in blocks
         blocks = defaultdict(list)
         for x, y in tl:
             blocks[(x >> BLOCK_SHIFT, y >> BLOCK_SHIFT)].append((x, y))
         tiles = {}
         for bl in blocks.values():
-            tiles.update(cog.render_tiles(SOURCES[src], ZOOM, bl) if kind == "cog"
+            tiles.update(cog.render_tiles(cfg, ZOOM, bl) if kind == "cog"
+                         else geotiffs.render_tiles(cache, src, cfg, ZOOM, bl) if kind == "geotiffs"
                          else sheets.render_tiles(cache, src, ZOOM, bl, sess))
     else:
-        tiles = {(x, y): crop_left(get_tile(sess, lim, tile_url(src, ZOOM, x, y)), SOURCES[src].get("crop_left", 0))
-                 for x, y in tl}
+        def fetch(url):
+            return get_tile(sess, lim, url)
+
+        if kind == "arcgis":
+            tiles = {(x, y): native.arcgis_tile(cfg, ZOOM, x, y, fetch) for x, y in tl}
+        elif cfg.get("crs"):                                   # a WMS asked in its native coordinate system
+            tiles = {(x, y): native.wms_tile(cfg, ZOOM, x, y, fetch) for x, y in tl}
+        else:
+            tiles = {(x, y): crop_left(get_tile(sess, lim, tile_url(src, ZOOM, x, y)), cfg.get("crop_left", 0))
+                     for x, y in tl}
     path = parent_zip(cache, src, ZOOM, *p)
     write_parent(path, {**read_parent(path), **tiles})
     return len(tl), sum(b is None for b in tiles.values())
@@ -181,19 +192,19 @@ def main():
         remaining = np.ones(len(ids), bool)                    # tiles no source has yet
         for src in srcs:
             sel = np.flatnonzero(remaining & tiles_in_source(a.cache, src, *tile_centre_lonlat(xs, ys, ZOOM)))
-            imported = SOURCES[src]["kind"] == "imported"
-            if a.dry_run and not imported:
+            if not is_available(SOURCES[src]):
+                print(f"  [{src}] skipped: set {SOURCES[src]['key_env']} (personal key of the service)", flush=True)
+                continue
+            if a.dry_run:
                 print(f"  [{src}] {len(sel)} tiles")
                 remaining[sel] = False
                 continue
             sel_xy = list(zip(xs[sel].tolist(), ys[sel].tolist()))
-            if not imported:                                   # an imported source has nothing to download
-                _fetch_source(a.cache, src, sel_xy, sess, lim, a.workers)
+            _fetch_source(a.cache, src, sel_xy, sess, lim, a.workers)
             tc = TileCache(a.cache, src, ZOOM)
             got = np.array([tc.get(x, y) is not None for x, y in sel_xy], bool)
             remaining[sel[got]] = False
-            print(f"  [{src}] {'imported: ' if imported else ''}has imagery for {int(got.sum())} of {len(sel)} tiles",
-                  flush=True)
+            print(f"  [{src}] has imagery for {int(got.sum())} of {len(sel)} tiles", flush=True)
         print(f"{reg}: {'no source for' if a.dry_run else 'no imagery for'} {int(remaining.sum())} of {len(ids)} tiles "
               f"({100 * remaining.mean():.1f} %)", flush=True)
 

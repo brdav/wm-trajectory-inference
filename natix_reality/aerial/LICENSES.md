@@ -13,8 +13,8 @@ non-commercial research use; that is compatible with all the CC BY / CC0 / OGL /
 that are unnamed (Poland, Flanders, Sachsen) are used with attribution. GDPR: the high-resolution crops can show
 identifiable people and vehicles, which is a separate question from the copyright licence.
 
-Code: `sources.py` (region -> source), `fetch.py` (download into the tile cache), `import_tiles.py` (bring in tile
-caches fetched elsewhere), `render.py` and `run.py` (crops and the image zips).
+Code: `sources.py` (region -> source), `fetch.py` (download into the tile cache; `native.py` for services in another
+coordinate system, `geotiffs.py` for the bulk download), `render.py` and `run.py` (crops and the image zips).
 
 ## Used (listed in sources.py)
 
@@ -38,16 +38,17 @@ caches fetched elsewhere), `render.py` and `run.py` (crops and the image zips).
 | Finland (rest) | NLS orthophotos via Kapsi's keyless WMS mirror `tiles.kartat.kapsi.fi/ortokuva` (`nls_fi`) | CC BY 4.0 (NLS open data); the Kapsi mirror states no terms of its own (`AccessConstraints: none`) | "Contains data from the National Land Survey of Finland Orthophotos, CC BY 4.0" | 0.25-0.5 m; community-run server, fetched at a low rate. The official NLS WMTS needs a free API key |
 | Italy (South Tyrol only) | Provincia di Bolzano orthophoto 2020 WMS (`bolzano`) | CC BY 4.0 (INSPIRE/geoportal records) | required | 20 cm |
 | Italy (Toscana) | Regione Toscana GEOscopio OFC Ortofoto 2023 WMS (`toscana`) | CC BY 4.0 per the RNDT record; the service page itself names no licence | required | 20 cm; the service burns a text strip into each image's left edge, cropped off by requesting extra columns |
-| Latvia | LGIA orthophoto cycle 3 (2007-2008), open ArcGIS tile cache (imported, `lv_lgia`) | CC BY 4.0 (LGIA open-data licence; "LGIA open data" is not a separate licence) | LGIA, name the licence | the product is 0.5 m/px (the service has levels down to 0.53 and 0.26 m/px); the cached level is 1.32 m/px (~z16), upsampled 4x, so the crops are blurry |
-| Romania | MApN / AIGA "Ortoimagini scara 1:5000 pentru teritoriul Romaniei" (data.gov.ro; imported, `ro_mapn2020`) | CC BY 4.0 (`license_id` CC-BY-4.0 in the data.gov.ro CKAN record; flagged as an EU high value dataset) | Ministerul Apararii Nationale / AIGA, data.gov.ro | captured 2017-2020, **native 1.5 m/px** (10x10 km GeoTIFF tiles, EPSG:31700), so the 0.5 m/px crops are ~3x upsampled and blurry; `gsd_m` in `sources.py` records the effective resolution |
+| Latvia | LGIA orthophoto cycle 3 (2007-2008), open ArcGIS tile cache (`lv_lgia`) | CC BY 4.0 (LGIA open-data licence; "LGIA open data" is not a separate licence) | LGIA, name the licence | the product is 0.5 m/px (the service has levels down to 0.53 and 0.26 m/px); the cache level used is 1.32 m/px, resampled onto the tile grid, so the crops are blurry |
+| Croatia | DGU orthophoto 2023 and 2024, registered WMS (`hr_dgu2024`, `hr_dgu2023`); needs a personal key from a free account at the DGU geoportal, set as `DGU_AUTHKEY` | Otvorena dozvola (Croatian open licence) | Drzavna geodetska uprava (DGU) | 50 cm; the key is personal and must not be shared; 2024 covers part of the country, 2023 fills the rest; without the key the public endpoint has a burned-in watermark |
+| Romania | MApN / AIGA "Ortoimagini scara 1:5000 pentru teritoriul Romaniei" (data.gov.ro, bulk download; `ro_mapn2020`) | CC BY 4.0 (`license_id` CC-BY-4.0 in the data.gov.ro CKAN record; flagged as an EU high value dataset) | Ministerul Apararii Nationale / AIGA, data.gov.ro | captured 2017-2020, **native 1.5 m/px** (10x10 km GeoTIFF tiles, EPSG:31700), so the 0.5 m/px crops are ~3x upsampled and blurry; `gsd_m` in `sources.py` records the effective resolution |
 | Portugal | DGT Ortofotos 25 cm 2025 (WMS `ortos2025`) | CC BY 4.0 (dados.gov.pt record "Ortofotos 25 cm - Portugal Continental - 2025", publisher DGT) | credit DGT as owner | flown 2025-03-29 to 2025-07-26; other DGT vintages show "notspecified": not used; Madeira/Azores not covered |
 | Poland | GUGiK Geoportal ortofotomapa, bulk GeoTIFF sheets (25 cm RGB; `sheets.py`) | "free of charge, any purpose" (no named licence) | state the source (GUGiK) | the WMS/WMTS metadata excludes automated harvesting, so only the bulk download is used |
 | Berlin | FIS-Broker / gdi.berlin.de DOP 2025 | dl-de/zero-2-0 | | 20 cm, leaf-off |
 | Sachsen-Anhalt | LVermGeo DOP20 OpenData WMS | dl-de/by-2-0 | GeoBasis-DE/LVermGeo ST | |
 | Canada (Quebec) | MRNF Imagerie aeroportee forestiere historique, layer Inventaire_Ecoforestier_2018 20 cm | CC BY 4.0 per Donnees Quebec; partnership imagery excluded | required | 2018 layer covers Monteregie/Montreal/Estrie/Laurentides only |
 | Canada (Ontario) | Ontario Imagery Web Map Service (LIO) | OGL-Ontario (the collections used are OGL-Ontario; in general only collections where Ontario owns the IP are open, and some, e.g. SCOOP 2013 before its release, are not) | per OGL | |
-| Italy (AGEA 2023-24: Veneto, Emilia-Romagna, Lazio) | `it_veneto_agea2024`, `it_emiliaromagna_agea2023`, `it_lazio_agea2023` (imported, regional WMS copies) | CC BY 4.0. Basis: AGEA's GeoPortal adopted CC BY 4.0 for data and services (reported by trade press; see <https://geoportale.agea.gov.it/legal-notes>). The regional pages (Emilia-Romagna "restricted use", Veneto "all rights reserved") may still carry the older wording | AGEA / Regione, name the licence | 20 cm |
-| Italy (Trento) | `it_trento_pat2015`, PAT orthophoto 2015 (imported) | CC BY 4.0 per the geodati.gov.it metadata record (which also lists "Copyright" as a use constraint; the provincial "licenza d'uso" PDF was not read) | Provincia autonoma di Trento | 20 cm |
+| Italy (AGEA 2023-24: Veneto, Emilia-Romagna, Lazio) | `it_veneto_agea2024`, `it_emiliaromagna_agea2023`, `it_lazio_agea2023` (regional WMS) | CC BY 4.0. Basis: AGEA's GeoPortal adopted CC BY 4.0 for data and services (reported by trade press; see <https://geoportale.agea.gov.it/legal-notes>). The regional pages (Emilia-Romagna "restricted use", Veneto "all rights reserved") may still carry the older wording | AGEA / Regione, name the licence | 20 cm |
+| Italy (Trento) | `it_trento_pat2015`, PAT orthophoto 2015 (WMS) | CC BY 4.0 per the geodati.gov.it metadata record (which also lists "Copyright" as a use constraint; the provincial "licenza d'uso" PDF was not read) | Provincia autonoma di Trento | 20 cm |
 
 ## Found but NOT used
 
@@ -58,13 +59,13 @@ caches fetched elsewhere), `render.py` and `run.py` (crops and the image zips).
 | Italy | PCN/MASE AGEA 2012 WMS (50 cm) | No licence stated; reportedly excluded from the open licence. Regional open data only for parts of Toscana (on request), Emilia-Romagna flood layers, Marche (B/W). Lombardia/Veneto/Piemonte are AGEA-derived and restricted. AGEA national portal: licence unclear, per-request download. |
 | Canada (Vancouver, Winnipeg) | Data for Canada PMTiles of the cities' open orthophotos (7.5 cm; community repackager, v0.1.0-beta), Metro Vancouver 2025 MrSID zips | City open-data licences (OGL-Vancouver, Winnipeg Open Data Licence), repackaging terms and exact licence unverified; would need a PMTiles reader or a MrSID decoder |
 | Italy (Lombardia, Veneto, Emilia-Romagna AGEA 2020) | regional WMS of AGEA orthophotos | Not open. Lombardia: "copyright AGEA, licence of use granted to Regione Lombardia" (RNDT), institutional use; Veneto: terms forbid any reproduction ("solo per la visualizzazione"); Emilia-Romagna AGEA 2020: "utilizzo ristretto". Not used. With AGEA's GeoPortal under CC BY 4.0, the AGEA flights could be fetched from the GeoPortal directly. |
-| Italy (Lazio) | Geoportale Lazio Ortofoto AGEA 2023 WMS | not used directly; Lazio AGEA 2023 comes through the imported `it_lazio_agea2023` (see Used) |
+| Italy (Lazio) | Geoportale Lazio Ortofoto AGEA 2023 WMS | not used directly; Lazio AGEA 2023 comes through `it_lazio_agea2023` (see Used) |
 | Italy (Emilia-Romagna 2022) | RER 2022 WMS, CC BY 4.0 | covers only a patch around Imola; not added |
 | Italy (national, AGEA) | GeoPortale AGEA, ~20 cm RGB GeoTIFF | The portal's own legal notes (i18n file) say the downloadable RGB GeoTIFFs are available under CC BY 4.0, citing EU 2023/138; this contradicts the regional documents above, and the regional WMS copies are not covered. Downloads: hCaptcha + email OTP, max 20 tiles of ~1 GB per request, per-email/IP/daily caps; not automated. A bulk route would need written agreement from AGEA (sian@agea.gov.it), which would cover Lombardia/Veneto 2024. |
 | Sweden (Goeteborg) | Goeteborg open WMS, CC0 25 cm | no segments lie in the city, so not used |
 | Liechtenstein | LLV WMS | The WMS says "free for non-commercial use"; the OGD GeoTIFF download (CC BY) would be the way. 7.5 km2, not done. LLV's own open data is CC BY 4.0 with a mandatory source reference (opendata.li). swisstopo SWISSIMAGE (`li_swisstopo`) is used for Liechtenstein instead; swisstopo's OGD terms do not mention Liechtenstein, so whether they cover it is open. |
 | Croatia | DGU WMS | Anonymous WMS images carry a large "GEOPORTAL" watermark. |
-| Ireland, Greece, Hungary | national mapping agencies | No open licence or open access at the needed resolution found. (Romania and Latvia are used via imported tiles, see Used.) |
+| Ireland, Greece, Hungary | national mapping agencies | No open licence or open access at the needed resolution found. |
 | Bosnia and Herzegovina | | Nothing found (not searched in depth). |
 | Iceland | LMI mapcache | Only EPSG:3057, unverified blank image, licence reported CC BY 4.0. |
 | Puerto Rico | USACE San Juan 2013 S3 tiles, USGSImageryOnly | partial area / z16 only; NAIP covers PR instead. |
@@ -73,7 +74,7 @@ Segments whose region (or part of a region) has no open imagery get no aerial im
 
 ## Not covered
 
-Regions without a usable open source (Italy outside South Tyrol, Toscana and the imported AGEA regions, Sweden, Ireland,
+Regions without a usable open source (Italy outside South Tyrol, Toscana, Trento and the AGEA regions, Sweden, Ireland,
 Greece, Hungary, Iceland, Hamburg, Wallonia and Brussels, parts of Canada) get no aerial image. Not used because their
-terms restrict use: Liechtenstein WMS (non-commercial), Wallonia, Italy PCN, Croatia WMS (watermark),
+terms restrict use: Liechtenstein WMS (non-commercial), Wallonia, Italy PCN, Croatia's public WMS (watermark; the registered service is used, see above),
 Lombardia/Veneto/Emilia-Romagna AGEA 2020 (see above).
