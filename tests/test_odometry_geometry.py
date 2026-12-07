@@ -62,7 +62,7 @@ class FakeMap:
 
 
 def test_loop_closure_is_the_best_match_below_the_threshold():
-    torch = pytest.importorskip("torch")  # noqa: F841
+    pytest.importorskip("torchvision")
     from natix_reality.ego.odometry.loop_closure import ImageRetrieval
 
     scores = {0: (0.9, 1, 3), 1: (0.4, 2, 5), 2: (0.7, 1, 1)}
@@ -73,7 +73,7 @@ def test_loop_closure_is_the_best_match_below_the_threshold():
 
 
 def test_no_loop_closure_when_nothing_is_below_the_threshold():
-    pytest.importorskip("torch")
+    pytest.importorskip("torchvision")
     from natix_reality.ego.odometry.loop_closure import ImageRetrieval
 
     scores = {0: (0.9, 1, 3), 1: (0.85, 2, 5)}

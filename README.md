@@ -38,16 +38,42 @@ overridden with environment variables of the same name.
 
 ## Running
 
-All job scripts are in `slurm/`; submit them from the root of the checkout. Every step is resumable.
+Submit the job scripts in `slurm/` from the root of the checkout. The steps depend on each other and run in this order;
+every step is resumable.
 
-| Step | Command |
-|---|---|
-| Ego trajectory 1: visual odometry, GPS and OSM, packs the sessions | `sbatch slurm/ego_trajectory.sbatch` |
-| Ego trajectory 2-5: quality control, depth-based scale, export | `sbatch slurm/ego_scale.sbatch` |
-| Map images 1: prepare the OSM regions (and `slurm/places.sbatch` for the city names and roundabouts) | `sbatch slurm/osm_prepare.sbatch` |
-| Map images 2 and road-topology descriptions | `sbatch slurm/map_images.sbatch` |
-| Aerial images 1: download the orthophoto tiles | `sbatch slurm/aerial_fetch.sbatch` |
-| Aerial images 2: render the crops | `sbatch slurm/aerial_images.sbatch` |
+1. **OSM extracts** (once, and for every new country). One extract per country or US state, from Geofabrik. The GPS step
+   and the map images read them; a recording without a matching extract skips the GPS step.
+   ```
+   python -m natix_reality.osm.download_extracts --out_dir $TRAJ_ROOT/_osm_extracts
+   ```
+2. **Ego trajectory.** `ego_trajectory` runs the visual odometry and the GPS and OSM step and packs the sessions;
+   `ego_scale` does the quality control, the depth-based scale and the export to `$RELEASE_ROOT`.
+   ```
+   sbatch slurm/ego_trajectory.sbatch
+   sbatch slurm/ego_scale.sbatch
+   ```
+3. **Map images and road-topology descriptions.** `osm_prepare` converts the extracts for rendering, `places` extracts the
+   city names and roundabouts that the descriptions use, and `map_images` needs the export of step 2 and both of them.
+   The map image shows the path of the next five seconds; the run below draws the estimated path. The road-snapped
+   version is a second run of `map_images` with `PATH_KIND=map_matched NO_TEXT=1`.
+   ```
+   sbatch slurm/osm_prepare.sbatch
+   sbatch slurm/places.sbatch
+   sbatch slurm/map_images.sbatch
+   ```
+4. **Aerial images.** `aerial_fetch` downloads the orthophoto tiles that the segments of the map index need and
+   `aerial_images` cuts the crops. Two sources need something first:
+   - Croatia: the DGU services need a personal key (free account at the DGU geoportal). Export it as `DGU_AUTHKEY`
+     before `sbatch`; without it the Croatian sources are skipped.
+   - Romania: the orthophotos are a bulk download. The two zips (about 20 GB) are linked in `natix_reality/aerial/sources.py`
+     (`downloads` of `ro_mapn2020`); unpack them into `<tile cache>/_sheets/ro_mapn2020/`.
+   ```
+   sbatch slurm/aerial_fetch.sbatch
+   sbatch slurm/aerial_images.sbatch
+   ```
+
+The header of each script lists its options. To try a few recordings, point `TRAJ_ROOT` and `SEGMENT_MANIFEST` at a scratch
+folder and a small manifest (see `slurm/ego_trajectory.sbatch`).
 
 ## Tests
 
