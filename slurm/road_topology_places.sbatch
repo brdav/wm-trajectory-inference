@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=osm_places
+#SBATCH --job-name=road_topology_places
 #SBATCH --account=ab036
 #SBATCH --partition=normal
 #SBATCH --time=04:00:00
@@ -11,8 +11,8 @@
 # The two lookups of the road-topology descriptions (natix_reality/road_topology/places.py): cities, towns and villages,
 # and the ids of the roundabout ways, from every region extract. Written to $OSM_DATA, where the map-image step picks them up.
 #
-#   sbatch slurm/places.sbatch
-#   EXTRACTS=<dir> OSM_DATA=<dir> REGIONS="Japan,United Kingdom" sbatch --output=<log> slurm/places.sbatch
+#   sbatch slurm/road_topology_places.sbatch
+#   EXTRACTS=<dir> OSM_DATA=<dir> REGIONS="Japan,United Kingdom" sbatch --output=<log> slurm/road_topology_places.sbatch
 set -u
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"

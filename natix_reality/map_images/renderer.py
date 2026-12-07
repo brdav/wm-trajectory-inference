@@ -10,7 +10,7 @@ following five seconds is drawn on top.
 
 Modules: `prepare` (OSM extract -> tile files), `storage` (tile layout), `regions` (which extract covers a position),
 `tags` (tag classification and inference), `style` (palette, geometry), `drawing` and `legend`; this module holds
-`MapRenderer`. Command line (used by slurm/osm_prepare.sbatch):
+`MapRenderer`. Command line (used by slurm/map_images_prepare.sbatch):
 
   python -m natix_reality.map_images.renderer regions --root <data root>
   python -m natix_reality.map_images.renderer prepare --country Japan --pbf <extract.osm.pbf> --root <data root>

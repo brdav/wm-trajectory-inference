@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=ego_scale
+#SBATCH --job-name=ego_finalize
 #SBATCH --account=ab036
 #SBATCH --partition=normal
 #SBATCH --time=12:00:00
@@ -9,24 +9,25 @@
 #SBATCH --output=/capstor/store/cscs/swissai/ab036/processed_datasets/natix/trajectories/_pipeline/logs/%x_%j.log
 #SBATCH --signal=B:SIGUSR1@300
 #
-# Ego trajectory, steps 2-5, after slurm/ego_trajectory.sbatch has finished. Submit from the root of the checkout:
+# Ego trajectory, second part, after slurm/ego_odometry.sbatch has finished: quality control, depth-based scale and the
+# export of the release format. Submit from the root of the checkout:
 #
-#   sbatch slurm/ego_scale.sbatch
+#   sbatch slurm/ego_finalize.sbatch
 #
-#   2. natix_reality.ego.quality               quality control: routes every recording (use_fused, needs_scale_check,
+#   a. natix_reality.ego.quality               quality control: routes every recording (use_fused, needs_scale_check,
 #                                              needs_metric_scale, static, ego_failed) -> _pipeline/qc.csv
-#   3. natix_reality.ego.depth_scale           depth-based scale for the recordings without a trusted GPS scale (GPU)
-#   4. natix_reality.ego.integrate_depth_scale merges the depth-based scales into the working result.npz of the zips
-#   5. natix_reality.ego.export                release format: $TRAJ_ROOT/release/recordings.jsonl + session zips
+#   b. natix_reality.ego.depth_scale           depth-based scale for the recordings without a trusted GPS scale (GPU)
+#   c. natix_reality.ego.integrate_depth_scale merges the depth-based scales into the working result.npz of the zips
+#   d. natix_reality.ego.export                release format: $TRAJ_ROOT/release/recordings.jsonl + session zips
 #
-# Step 2 is skipped when its table is newer than the run log (force with RERUN_QC=1). Steps 4 and 5 run once step 3
-# has nothing left to process. Step 3 resubmits the job like ego_trajectory.sbatch does and skips what it has done, so
-# a resubmitted job continues where the last one stopped; it exits 0 only when nothing is left.
+# Step a is skipped when its table is newer than the run log (force with RERUN_QC=1). Steps c and d run once step b has
+# nothing left to process. Step b resubmits the job like ego_odometry.sbatch does and skips what it has done, so a
+# resubmitted job continues where the last one stopped; it exits 0 only when nothing is left.
 #
 # Another output folder (e.g. a few recordings in scratch):
-#   sbatch --export=ALL,TRAJ_ROOT=$SCRATCH/out,WORK_DIR=$SCRATCH/work slurm/ego_scale.sbatch
+#   sbatch --export=ALL,TRAJ_ROOT=$SCRATCH/out,WORK_DIR=$SCRATCH/work slurm/ego_finalize.sbatch
 # Durable records go to $TRAJ_ROOT/_pipeline, transient per-recording files to $WORK_DIR (can be deleted afterwards).
-# Retry recordings whose depth scale failed before:  sbatch --export=ALL,EXTRA_ARGS=--retry_failed slurm/ego_scale.sbatch
+# Retry recordings whose depth scale failed before:  sbatch --export=ALL,EXTRA_ARGS=--retry_failed slurm/ego_finalize.sbatch
 # Stop the chain:  touch $TRAJ_ROOT/_pipeline/STOP
 #
 # 3 workers per GPU: each holds the visual-odometry model (~16 GB) and the metric-depth model.
@@ -34,7 +35,7 @@
 set -uo pipefail
 
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
-SELF="$REPO_DIR/slurm/ego_scale.sbatch"
+SELF="$REPO_DIR/slurm/ego_finalize.sbatch"
 MAX_RESUBMITS=20
 source "$REPO_DIR/slurm/common.sh"
 WORK_DIR="${WORK_DIR:-${SCRATCH:-/tmp}/ego_depth_scale_work}"

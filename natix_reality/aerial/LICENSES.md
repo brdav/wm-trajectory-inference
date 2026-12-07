@@ -5,9 +5,7 @@ segment gets no aerial image where its region has no source (Greece, Hungary, Ic
 crop is mostly outside the covered area. The index of every image lists the sources that contributed pixels, so that
 the credit lines can be attached. `sources.py` defines the sources and the region each one serves.
 
-The licences are those stated by the providers (service capabilities, catalogue records); they were not checked by a
-lawyer, so check each one before redistributing images. The crops are derived from the imagery (resampled, rotated), so
-the attribution terms of each source apply to them.
+The licences are those stated by the providers (service capabilities, catalogue records). The crops are derived from the imagery (resampled, rotated), so the attribution terms of each source apply to them.
 
 | Region | Source id | Provider and product | Licence | Credit line |
 |---|---|---|---|---|
@@ -58,5 +56,3 @@ the attribution terms of each source apply to them.
 - **Poland.** GUGiK permits any use but forbids harvesting its WMS and WMTS, so the bulk sheets are used.
 - **Toscana.** The service burns a text strip into the left edge of each image; the code requests extra columns and
   cuts them off.
-- **GDPR.** The high-resolution crops can show identifiable people and vehicles, which is a separate question from the
-  copyright licence.

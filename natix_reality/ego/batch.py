@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage 1: infer the ego trajectory of every recording listed in the segment manifest.
 
-Run once inside an allocation that has the container attached (see slurm/ego_trajectory.sbatch):
+Run once inside an allocation that has the container attached (see slurm/ego_odometry.sbatch):
 
     srun --environment=vggtslam_env_ext python -m natix_reality.ego.batch --num_gpus 4 --workers_per_gpu 4
 

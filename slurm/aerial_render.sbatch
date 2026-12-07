@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=aerial_images
+#SBATCH --job-name=aerial_render
 #SBATCH --account=ab036
 #SBATCH --partition=normal
 #SBATCH --time=04:00:00
@@ -15,9 +15,9 @@
 # summary.jsonl. Resumable: finished zips are skipped, so after a timeout or a crash submit the same command again.
 # For several nodes use --array=0-(N-1) together with N_SHARDS=N.
 #
-#   sbatch slurm/aerial_images.sbatch
-#   sbatch --partition=preemptable slurm/aerial_images.sbatch   # --requeue restarts it if preempted (finished zips are skipped)
-#   COUNTRIES="Switzerland" LIMIT=50 sbatch --partition=debug --time=00:30:00 slurm/aerial_images.sbatch   # small test first
+#   sbatch slurm/aerial_render.sbatch
+#   sbatch --partition=preemptable slurm/aerial_render.sbatch   # --requeue restarts it if preempted (finished zips are skipped)
+#   COUNTRIES="Switzerland" LIMIT=50 sbatch --partition=debug --time=00:30:00 slurm/aerial_render.sbatch   # small test first
 set -u
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"

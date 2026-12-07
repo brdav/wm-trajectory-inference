@@ -44,34 +44,35 @@ every step is resumable.
 1. **OSM extracts** (once, and for every new country). One extract per country or US state, from Geofabrik. The GPS step
    and the map images read them; a recording without a matching extract skips the GPS step.
    ```
-   python -m natix_reality.osm.download_extracts --out_dir $TRAJ_ROOT/_osm_extracts
+   sbatch slurm/osm_extracts.sbatch
    ```
-2. **Ego trajectory.** `ego_trajectory` runs the visual odometry and the GPS and OSM step and packs the sessions;
-   `ego_scale` does the quality control, the depth-based scale and the export to `$RELEASE_ROOT`.
+2. **Ego trajectory.** `ego_odometry` runs the visual odometry and the GPS and OSM step and packs the sessions;
+   `ego_finalize` does the quality control, the depth-based scale and the export to `$RELEASE_ROOT`.
    ```
-   sbatch slurm/ego_trajectory.sbatch
-   sbatch slurm/ego_scale.sbatch
+   sbatch slurm/ego_odometry.sbatch
+   sbatch slurm/ego_finalize.sbatch
    ```
-3. **Map images and road-topology descriptions.** `osm_prepare` converts the extracts for rendering, `places` extracts the
-   city names and roundabouts that the descriptions use, and `map_images` needs the export of step 2 and both of them.
+3. **Map images and road-topology descriptions.** `map_images_prepare` converts the extracts for rendering,
+   `road_topology_places` extracts the city names and roundabouts that the descriptions use, and `map_images_render` needs
+   the export of step 2 and both of them.
    The map image shows the path of the next five seconds; the run below draws the estimated path. The road-snapped
-   version is a second run of `map_images` with `PATH_KIND=map_matched NO_TEXT=1`.
+   version is a second run of `map_images_render` with `PATH_KIND=map_matched NO_TEXT=1`.
    ```
-   sbatch slurm/osm_prepare.sbatch
-   sbatch slurm/places.sbatch
-   sbatch slurm/map_images.sbatch
+   sbatch slurm/map_images_prepare.sbatch
+   sbatch slurm/road_topology_places.sbatch
+   sbatch slurm/map_images_render.sbatch
    ```
 4. **Aerial images.** `aerial_fetch` downloads the orthophoto tiles that the segments of the map index need (for Romania
-   the two bulk zips, about 20 GB, once) and `aerial_images` cuts the crops. The Croatian services need a personal key
+   the two bulk zips, about 20 GB, once) and `aerial_render` cuts the crops. The Croatian services need a personal key
    (free account at the DGU geoportal): export it as `DGU_AUTHKEY` before `sbatch`; without it the Croatian sources are
    skipped.
    ```
    sbatch slurm/aerial_fetch.sbatch
-   sbatch slurm/aerial_images.sbatch
+   sbatch slurm/aerial_render.sbatch
    ```
 
 The header of each script lists its options. To try a few recordings, point `TRAJ_ROOT` and `SEGMENT_MANIFEST` at a scratch
-folder and a small manifest (see `slurm/ego_trajectory.sbatch`).
+folder and a small manifest (see `slurm/ego_odometry.sbatch`).
 
 ## Tests
 

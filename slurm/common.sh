@@ -1,4 +1,4 @@
-# Common setup of the self-resubmitting jobs (ego_trajectory.sbatch, ego_scale.sbatch).
+# Common setup of the self-resubmitting jobs (ego_odometry.sbatch, ego_finalize.sbatch).
 #
 # Sourced by a job script after it has set
 #   REPO_DIR       checkout of this repository (sbatch runs a copy of the job script, so it cannot locate it itself)

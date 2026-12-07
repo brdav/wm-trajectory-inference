@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=osm_prepare
+#SBATCH --job-name=map_images_prepare
 #SBATCH --account=ab036
 #SBATCH --partition=normal
 #SBATCH --time=12:00:00
@@ -11,9 +11,9 @@
 # the region boundaries that map a GPS position to its extract. One CPU process per region, several at a time, the
 # biggest regions first. A region whose directory already has _info.json is skipped, so the job can be rerun.
 #
-#   sbatch slurm/osm_prepare.sbatch                          # all regions
-#   REGIONS="Switzerland,Japan,United States_Nevada" sbatch slurm/osm_prepare.sbatch   # names = extract file stems
-#   DRY_RUN=1 bash slurm/osm_prepare.sbatch                  # print what would run
+#   sbatch slurm/map_images_prepare.sbatch                          # all regions
+#   REGIONS="Switzerland,Japan,United States_Nevada" sbatch slurm/map_images_prepare.sbatch   # names = extract file stems
+#   DRY_RUN=1 bash slurm/map_images_prepare.sbatch                  # print what would run
 #
 # A region needs up to about 19 GB of memory; PARALLEL x MEM_PER_REGION must stay below the node memory (450 GB).
 # SRUN_EXTRA="--overlap" runs the script inside an existing allocation (testing).
