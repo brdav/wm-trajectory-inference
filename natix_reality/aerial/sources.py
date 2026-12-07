@@ -11,7 +11,7 @@ Source kinds (`kind`):
   "sheets"   bulk GeoTIFF sheets listed in a WFS index, downloaded once (sheets.py)
   "cog"      cloud-optimised GeoTIFFs found through a STAC API, read with rasterio (cog.py)
   "arcgis"   ArcGIS tile cache with its own grid and coordinate system, resampled onto the web-mercator grid (native.py)
-  "geotiffs" bulk GeoTIFFs that the user downloads once into <cache>/_sheets/<source>/ (geotiffs.py)
+  "geotiffs" bulk GeoTIFFs, downloaded once into <cache>/_sheets/<source>/ (geotiffs.py)
 
 Optional fields:
   `poly`       Geofabrik path of the area a source serves, e.g. one German state
@@ -102,7 +102,8 @@ SOURCES = {
         url=wms("https://servicesmatriciels.mern.gouv.qc.ca/erdas-iws/ogc/wms/"
                 "Imagerie_Aeroportee_Forestiere_Historique",
                 "Inventaire_Ecoforestier_2018_2018_Inv_Ecofor_20cm_RVB")),
-    # Germany: one WMS per federal state (the national service of the BKG is not reachable for automated access)
+    # Germany: DOP20 of eight federal states, one service each (the national service of the BKG is not reachable for
+    # automated access)
     "de_he": dict(
         kind="wms", regions=["Germany"], poly="europe/germany/hessen", license="dl-de/zero-2-0",
         url=wms("https://inspire-hessen.de/raster/dop20/ows", "he_dop20", "image/png")),
@@ -118,30 +119,6 @@ SOURCES = {
     "de_bb": dict(
         kind="wms", regions=["Germany"], poly="europe/germany/brandenburg", license="dl-de/by-2-0",
         url=wms("https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms", "bebb_dop20c")),
-    "de_st": dict(
-        kind="wms", regions=["Germany"], poly="europe/germany/sachsen-anhalt", license="dl-de/by-2-0",
-        url=wms("https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest",
-                "lsa_lvermgeo_dop20_2")),
-    "de_sn": dict(
-        kind="wms", regions=["Germany"], poly="europe/germany/sachsen", license="Sachsen terms (free)",
-        url=wms("https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest", "sn_dop_020")),
-    "de_th": dict(
-        kind="wms", regions=["Germany"], poly="europe/germany/thueringen", license="CC BY 4.0",
-        url=wms("https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP20", "th_dop")),
-    "de_mv": dict(
-        kind="wms", regions=["Germany"], poly="europe/germany/mecklenburg-vorpommern",
-        license="open, credit GeoBasis-DE/M-V",
-        url=wms("https://www.geodaten-mv.de/dienste/adv_dop", "mv_dop")),
-    "de_sh": dict(
-        kind="wms", regions=["Germany"], poly="europe/germany/schleswig-holstein", license="CC BY 4.0",
-        url=wms("https://dienste.gdi-sh.de/WMS_SH_DOP20col_OpenGBD", "sh_dop20_rgb")),
-    "de_sl": dict(
-        kind="wms", regions=["Germany"], poly="europe/germany/saarland", license="no limitations (check)",
-        url=wms("https://geoportal.saarland.de/freewms/dop2023", "sl_dop20_rgb")),
-    # Bremen lies inside Geofabrik's Niedersachsen polygon: de_hb comes before de_ni
-    "de_hb": dict(
-        kind="wms", regions=["Germany"], poly="europe/germany/bremen", license="CC BY",
-        url=wms("https://geodienste.bremen.de/wms_dop20_2023", "DOP20_2023_HB")),
     "de_ni": dict(
         kind="cog", regions=["Germany"], poly="europe/germany/niedersachsen", license="CC BY 4.0 (credit LGLN)",
         method="GET", stac="https://dop.stac.lgln.niedersachsen.de/search", collection="DOP", asset="dop20_rgb"),
@@ -208,9 +185,9 @@ SOURCES = {
         kind="arcgis", regions=["Latvia"], year="cycle 3", gsd_m=1.32, license="CC BY 4.0 (LGIA open data)",
         url="https://wms.lgia.gov.lv/open/rest/services/OPEN_DATA/Ortofoto3_rgb/MapServer/tile/{level}/{row}/{col}",
         crs="EPSG:3059", level=9, tile_px=512, origin=(-5120900.0, 3998100.0), resolution=1.3229193125052918),
-    # Romania: bulk GeoTIFFs (10 x 10 km cells, 1.5 m/px, EPSG:31700) from data.gov.ro, to be downloaded by hand
-    # (two zips, 10.9 GB and 9.0 GB) and unpacked into <tile cache>/_sheets/ro_mapn2020/. The files declare the
-    # outdated datum EPSG:4317, which is about 120 m off, hence the override of their coordinate system
+    # Romania: bulk GeoTIFFs (10 x 10 km cells, 1.5 m/px, EPSG:31700) from data.gov.ro, two zips of 10.9 GB and 9.0 GB.
+    # The files declare the outdated datum EPSG:4317, which is about 120 m off, hence the override of their
+    # coordinate system
     "ro_mapn2020": dict(
         kind="geotiffs", regions=["Romania"], year="2017-2020", gsd_m=1.5, crs="EPSG:31700",
         license="CC BY 4.0 (data.gov.ro record, MApN / AIGA)",
@@ -244,13 +221,6 @@ ATTRIBUTION = {
     "de_by": "Bayerische Vermessungsverwaltung",
     "de_be": "Geoportal Berlin",
     "de_bb": "GeoBasis-DE/LGB",
-    "de_st": "GeoBasis-DE/LVermGeo ST",
-    "de_sn": "GeoSN",
-    "de_th": "GDI-Th",
-    "de_mv": "GeoBasis-DE/M-V",
-    "de_sh": "GeoBasis-DE/LVermGeo SH (GDI-SH)",
-    "de_sl": "LVGL Saarland",
-    "de_hb": "GeoInformation Bremen",
     "de_ni": "Quelle: LGLN",
     "de_bw": "LGL-BW, dl-de/by-2-0",
     "de_rp": "GeoBasis-DE / LVermGeoRP, dl-de/by-2-0",

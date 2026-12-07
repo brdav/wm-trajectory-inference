@@ -4,8 +4,8 @@ The tiles are determined from the map index (one record per map image, with the 
 touched by the axis-aligned window around any segment is fetched once, however many segments share it. For each region
 the sources of sources.py are tried in priority order; a tile comes from the first source that has imagery for it, and
 tiles a source serves only outside its `poly` / `bbox` are left to the next one. A source that needs a personal access
-key (`key_env` in sources.py) is skipped while the environment variable is not set; the "geotiffs" source (Romania)
-needs its files downloaded by hand first (see geotiffs.py).
+key (`key_env` in sources.py) is skipped while the environment variable is not set; the files of the "geotiffs" source
+(Romania, about 20 GB) are downloaded once before its tiles are cut (see geotiffs.py).
 
 The work is split per parent tile (one zip) and is resumable: tiles already in the cache are skipped, and a parent
 that fails (a server outage) is reported and picked up by the next run. All requests share one global rate limit.
@@ -146,6 +146,8 @@ def _fetch_parent(cache, src, item, sess, lim):
 
 def _fetch_source(cache, src, sel_xy, sess, lim, workers):
     """Fetch the tiles `sel_xy` [(x, y)] of a downloadable source, parent zip by parent zip."""
+    if SOURCES[src]["kind"] == "geotiffs":
+        geotiffs.ensure_downloaded(cache, src, SOURCES[src], sess)
     parents = defaultdict(list)
     for x, y in sel_xy:
         parents[(x >> PARENT_DZ, y >> PARENT_DZ)].append((x, y))

@@ -61,12 +61,10 @@ every step is resumable.
    sbatch slurm/places.sbatch
    sbatch slurm/map_images.sbatch
    ```
-4. **Aerial images.** `aerial_fetch` downloads the orthophoto tiles that the segments of the map index need and
-   `aerial_images` cuts the crops. Two sources need something first:
-   - Croatia: the DGU services need a personal key (free account at the DGU geoportal). Export it as `DGU_AUTHKEY`
-     before `sbatch`; without it the Croatian sources are skipped.
-   - Romania: the orthophotos are a bulk download. The two zips (about 20 GB) are linked in `natix_reality/aerial/sources.py`
-     (`downloads` of `ro_mapn2020`); unpack them into `<tile cache>/_sheets/ro_mapn2020/`.
+4. **Aerial images.** `aerial_fetch` downloads the orthophoto tiles that the segments of the map index need (for Romania
+   the two bulk zips, about 20 GB, once) and `aerial_images` cuts the crops. The Croatian services need a personal key
+   (free account at the DGU geoportal): export it as `DGU_AUTHKEY` before `sbatch`; without it the Croatian sources are
+   skipped.
    ```
    sbatch slurm/aerial_fetch.sbatch
    sbatch slurm/aerial_images.sbatch

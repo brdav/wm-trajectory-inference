@@ -1,14 +1,52 @@
-"""Aerial imagery from bulk GeoTIFFs that were downloaded by hand (Romania: MApN / AIGA orthophotos, 1.5 m/px).
+"""Aerial imagery from bulk GeoTIFFs (Romania: MApN / AIGA orthophotos, 1.5 m/px).
 
-The files go into <tile cache>/_sheets/<source>/ (unpacked, in any sub-folders; the download URLs are `downloads` of the
-source in sources.py). The coordinate system the files declare may be wrong: for Romania it is the outdated datum
-EPSG:4317, which puts everything about 120 m off, so the `crs` of the source replaces it. The footprints of the files
-are indexed once (<dir>/_index.json) and painted with cog.paint_tiles.
+The zips listed as `downloads` of the source in sources.py are downloaded once (resumable) and unpacked into
+<tile cache>/_sheets/<source>/. The coordinate system the files declare may be wrong: for Romania it is the outdated
+datum EPSG:4317, which puts everything about 120 m off, so the `crs` of the source replaces it. The footprints of the
+files are indexed once (<dir>/_index.json) and painted with cog.paint_tiles.
 """
 import json
+import time
+import zipfile
 from pathlib import Path
 
+import requests
+
 from natix_reality.aerial import cog
+
+
+def ensure_downloaded(cache, source: str, cfg: dict, sess, tries: int = 5) -> None:
+    """Download and unpack the zips of the source into its folder, unless that has been done. A download that
+    breaks off is resumed (HTTP range request) at the next try or the next run."""
+    directory = Path(cache) / "_sheets" / source
+    if (directory / ".downloaded").exists():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    for url in cfg["downloads"]:
+        name = url.rsplit("/", 1)[1]
+        if (directory / f".done_{name}").exists():
+            continue
+        part = directory / f"{name}.part"
+        for k in range(tries):
+            start = part.stat().st_size if part.exists() else 0
+            headers = {"Range": f"bytes={start}-"} if start else {}
+            try:
+                with sess.get(url, stream=True, timeout=120, headers=headers) as r:
+                    if r.status_code != 416:                          # 416: the file is complete already
+                        r.raise_for_status()
+                        with open(part, "ab" if r.status_code == 206 else "wb") as f:
+                            for chunk in r.iter_content(1 << 20):
+                                f.write(chunk)
+                break
+            except requests.RequestException:
+                if k == tries - 1:
+                    raise
+                time.sleep(2 ** k * 5)
+        with zipfile.ZipFile(part) as zf:
+            zf.extractall(directory)
+        part.unlink()
+        (directory / f".done_{name}").touch()
+    (directory / ".downloaded").touch()
 
 
 def _index(directory: Path, crs: str) -> dict:
@@ -31,7 +69,7 @@ def render_tiles(cache, source: str, cfg: dict, z: int, tiles):
     """Tiles of a "geotiffs" source -> {(x, y): jpeg bytes or None}."""
     directory = Path(cache) / "_sheets" / source
     if not directory.is_dir() or not any(directory.rglob("*.tif")):
-        raise RuntimeError(f"{source}: no GeoTIFFs in {directory}; download and unpack {cfg['downloads']}")
+        raise RuntimeError(f"{source}: no GeoTIFFs in {directory} (ensure_downloaded has not run)")
     west, south, east, north = cog.window_bbox_lonlat(z, tiles)
     hits = [directory / name for name, (w, s, e, n) in _index(directory, cfg["crs"]).items()
             if w < east and e > west and s < north and n > south]

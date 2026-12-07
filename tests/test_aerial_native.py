@@ -86,3 +86,65 @@ def test_failed_request_does_not_leak_the_personal_key(monkeypatch):
     with pytest.raises(RuntimeError) as error:
         fetch.get_tile(Failing(), fetch.Limiter(1000), "https://host/wms?a=1&authKey=SECRET123&b=2", tries=2)
     assert "SECRET123" not in str(error.value) and "authKey=***" in str(error.value)
+
+
+def test_geotiff_zips_are_downloaded_and_unpacked_once(tmp_path):
+    import functools
+    import http.server
+    import threading
+    import zipfile
+
+    import requests
+
+    from natix_reality.aerial import geotiffs
+
+    served = tmp_path / "www"
+    served.mkdir()
+    with zipfile.ZipFile(served / "part1.zip", "w") as zf:
+        zf.writestr("sub/a.tif", b"tiff 1")
+    with zipfile.ZipFile(served / "part2.zip", "w") as zf:
+        zf.writestr("b.tif", b"tiff 2")
+    requests_seen = []
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            requests_seen.append(self.path)
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=str(served)))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{server.server_address[1]}"
+        cfg = {"downloads": [f"{base}/part1.zip", f"{base}/part2.zip"]}
+        cache = tmp_path / "cache"
+        geotiffs.ensure_downloaded(cache, "ro", cfg, requests.Session())
+        directory = cache / "_sheets" / "ro"
+        assert (directory / "sub" / "a.tif").read_bytes() == b"tiff 1" and (directory / "b.tif").exists()
+        assert not (directory / "part1.zip").exists() and not list(directory.glob("*.part"))   # zips are removed
+        before = len(requests_seen)
+        geotiffs.ensure_downloaded(cache, "ro", cfg, requests.Session())
+        assert len(requests_seen) == before                        # nothing is downloaded a second time
+    finally:
+        server.shutdown()
+
+
+def test_declared_coordinate_system_of_geotiffs_can_be_overridden(tmp_path):
+    """Files that declare a wrong coordinate system are placed correctly with the override (Romania)."""
+    rasterio = pytest.importorskip("rasterio")
+    from pyproj import Transformer
+    from rasterio.transform import from_origin
+
+    from natix_reality.aerial import cog
+
+    z = 18
+    lon, lat = 26.1, 44.43                                          # Bucharest
+    x31700, y31700 = Transformer.from_crs("EPSG:4326", "EPSG:31700", always_xy=True).transform(lon, lat)
+    size = 400                                                      # 1.5 m pixels, a 600 m square around the point
+    path = tmp_path / "ro.tif"
+    with rasterio.open(path, "w", driver="GTiff", height=size, width=size, count=3, dtype="uint8",
+                       crs="EPSG:4326", transform=from_origin(x31700 - 300, y31700 + 300, 1.5, 1.5)) as dst:
+        dst.write(np.full((3, size, size), 200, np.uint8))         # declared as degrees: wrong on purpose
+    n = 2 ** z
+    x = int((lon + 180) / 360 * n)
+    y = int((1 - np.arcsinh(np.tan(np.radians(lat))) / np.pi) / 2 * n)
+    assert cog.paint_tiles(z, [(x, y)], [path])[(x, y)] is None   # without the override there is no imagery here
+    assert cog.paint_tiles(z, [(x, y)], [path], src_crs="EPSG:31700")[(x, y)] is not None
