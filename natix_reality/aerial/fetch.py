@@ -16,6 +16,7 @@ import argparse
 import glob
 import json
 import random
+import re
 import threading
 import time
 from collections import defaultdict
@@ -91,7 +92,7 @@ def get_tile(sess: requests.Session, lim: Limiter, url: str, tries: int = 10) ->
         except requests.RequestException:
             pass
         time.sleep(min(60, 2 ** k))
-    raise RuntimeError(f"giving up: {url}")
+    raise RuntimeError(f"giving up: {re.sub(r'authKey=[^&]+', 'authKey=***', url)}")
 
 
 def read_segments(maps: str, regions: set[str], limit: int | None) -> dict:

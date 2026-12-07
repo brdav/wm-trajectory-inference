@@ -20,8 +20,13 @@
 #          slurm/aerial_fetch.sbatch                # small test first (comma-separated regions, random subset of segments)
 #   DRY_RUN=1 bash slurm/aerial_fetch.sbatch      # print the process list (needs numpy and shapely in the shell)
 #
-# rasterio (NAIP, Niedersachsen, Poland) must be importable in the container; if the image lacks it, install it with
-# `pip install --target $PYLIBS rasterio` and set PYLIBS.
+# Two sources need something from you first:
+#   Croatia: a personal key of the DGU geoportal (free account at geoportal.dgu.hr); export it as DGU_AUTHKEY before
+#            sbatch. Without it the Croatian sources are skipped. The key is never written to the logs.
+#   Romania: the orthophotos are a bulk download; get the two zips listed as `downloads` of ro_mapn2020 in
+#            natix_reality/aerial/sources.py (20 GB) and unpack them into $CACHE/_sheets/ro_mapn2020/ first.
+# rasterio (NAIP, Niedersachsen, Poland, Romania) must be importable in the container; if the image lacks it, install it
+# with `pip install --target $PYLIBS rasterio` and set PYLIBS.
 set -u
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"

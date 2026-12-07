@@ -1,5 +1,6 @@
 """Resampling onto the tile grid, access keys and source definitions of natix_reality/aerial. CPU only."""
 import numpy as np
+import pytest
 
 from natix_reality.aerial import native, sources
 from natix_reality.aerial.tiles import TILE_PX, WORLD_M
@@ -70,3 +71,18 @@ def test_every_source_has_a_known_kind_and_what_it_needs():
         if cfg["kind"] == "geotiffs":
             assert cfg["crs"] == "EPSG:31700" and cfg["downloads"], name
     assert WORLD_M > 0
+
+
+def test_failed_request_does_not_leak_the_personal_key(monkeypatch):
+    import requests
+
+    from natix_reality.aerial import fetch
+
+    class Failing:
+        def get(self, url, timeout):
+            raise requests.RequestException("down")
+
+    monkeypatch.setattr(fetch.time, "sleep", lambda s: None)
+    with pytest.raises(RuntimeError) as error:
+        fetch.get_tile(Failing(), fetch.Limiter(1000), "https://host/wms?a=1&authKey=SECRET123&b=2", tries=2)
+    assert "SECRET123" not in str(error.value) and "authKey=***" in str(error.value)
