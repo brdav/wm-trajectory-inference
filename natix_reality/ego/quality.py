@@ -34,7 +34,6 @@ Usage:  python -m natix_reality.ego.quality --out qc.csv [--workers 32]
 """
 import argparse
 import dataclasses
-import datetime
 import io
 import json
 import zipfile
@@ -50,9 +49,6 @@ from natix_reality.ego.gps_osm import gps as gps_module
 
 TRAJ_ROOT = Path(paths.TRAJ_ROOT)
 DATASET_ROOT = Path(paths.DATASET_ROOT)
-
-QC_VERSION = "2026-10-21.1"  # identifies the thresholds and routing rules below; recorded in the output
-
 
 def check_slam(t, slam_poses):
     """Scale-free check of the visual odometry.
@@ -123,9 +119,8 @@ def gps_extent_m(csv_path):
 
 
 def write_config(csv_path, df):
-    """Write <csv>.config.json: the QC version, every threshold and the number of recordings per route."""
-    cfg = dict(qc_version=QC_VERSION, created=datetime.datetime.now().isoformat(timespec="seconds"),
-               thresholds=dataclasses.asdict(CHECKS),
+    """Write <csv>.config.json: every threshold and the number of recordings per route."""
+    cfg = dict(thresholds=dataclasses.asdict(CHECKS),
                n_recordings=int(len(df)), routes={k: int(v) for k, v in df.route.value_counts().items()})
     with open(str(csv_path) + ".config.json", "w") as f:
         json.dump(cfg, f, indent=2)

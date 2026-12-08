@@ -24,7 +24,6 @@ Usage:  python3 -m natix_reality.ego.export [--dry_run]
 import argparse
 import csv
 import dataclasses
-import datetime
 import io
 import json
 import math
@@ -283,14 +282,14 @@ def metric_scale_entry(qc_row, gps, metric_rec, integ_state, mismatched):
     return entry, chk
 
 
-def update_row(r, qc_row, qc_version, gps, metric_rec, integ_state, mismatched):
+def update_row(r, qc_row, gps, metric_rec, integ_state, mismatched):
     """Set qc, metric_scale, scale_check and pose_source of one run record in place. Returns the record's
     metric_scale category for the summary."""
     entry, chk = metric_scale_entry(qc_row, gps, metric_rec, integ_state, mismatched)
     if chk is not None:
         r["scale_check"] = chk
     if qc_row is not None:
-        r["qc"] = dict(qc_row, version=qc_version)
+        r["qc"] = dict(qc_row)
         if qc_row["route"] == "needs_metric_scale" and entry["source"] == "gps_fusion":
             entry = {"source": None, "scale": None, "status": "gps_scale_rejected_by_qc",
                      "reason": "gps_scale_rejected_by_qc", "gps_fusion_scale": entry["scale"]}
@@ -450,7 +449,7 @@ def main():
     gps_scale = compute_gps_scales(rows, args.traj_root, args.workers)
 
     sources = Counter(
-        update_row(r, qc.get(r["video_path"]), qc_cfg.get("qc_version"), gps_scale.get(r["video_path"]),
+        update_row(r, qc.get(r["video_path"]), gps_scale.get(r["video_path"]),
                    metric.get(r["video_path"]), integ.get(r["video_path"]), r["video_path"] in mismatched)
         for r in rows)
     print("scale sources:", dict(sources))
@@ -479,7 +478,7 @@ def main():
     root = Path(args.release_root)
     root.mkdir(parents=True, exist_ok=True)
     write_jsonl(sorted(out_rows, key=lambda o: o["recording"]), root / "recordings.jsonl")
-    cfg = dict(created=datetime.datetime.now().isoformat(timespec="seconds"), recordings=len(out_rows),
+    cfg = dict(recordings=len(out_rows),
                status_counts=dict(Counter(o["status"] for o in out_rows)), qc=qc_cfg,
                depth_scale=dict(model=DEPTH_SCALE.model, cross_check=dataclasses.asdict(DEPTH_CHECK)))
     with open(root / "release_config.json", "w") as f:

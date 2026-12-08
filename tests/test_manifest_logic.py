@@ -143,19 +143,19 @@ class TestUpdateRow:
     def test_qc_rejects_gps_scale(self):
         r = self.base()
         qc = dict(route="needs_metric_scale", scale_reason="longer_than_gps")
-        cat = U.update_row(r, qc, "v1", 1.5, None, None, False)
+        cat = U.update_row(r, qc, 1.5, None, None, False)
         assert cat == "failed" and r["metric_scale"]["reason"] == "gps_scale_rejected_by_qc"
-        assert r["qc"]["version"] == "v1" and r["pose_source"] == "none"
+        assert r["pose_source"] == "none"
         assert "scale_check" not in r
 
     def test_use_fused_row(self):
         r = self.base()
-        cat = U.update_row(r, dict(route="use_fused"), "v1", 1.5, None, None, False)
+        cat = U.update_row(r, dict(route="use_fused"), 1.5, None, None, False)
         assert cat == "gps_fusion" and (r["pose_source"], r["pose_source_reason"]) == ("fused", "gps_fusion")
 
     def test_row_without_qc_gets_no_pose_source(self):
         r = {"video_path": "x.mp4", "ok": True}  # a run record without QC row
-        U.update_row(r, None, "v1", None, None, None, False)
+        U.update_row(r, None, None, None, None, False)
         assert "qc" not in r and "pose_source" not in r and r["metric_scale"]["status"] == "not_attempted"
 
 

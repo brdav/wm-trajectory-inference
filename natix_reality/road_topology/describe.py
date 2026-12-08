@@ -26,7 +26,6 @@ from shapely.strtree import STRtree
 from natix_reality.map_images.regions import country_of
 from natix_reality.map_images.style import NON_VEHICLE
 
-VERSION = 3               # format version of the record (3: no `motion` entry; 2: speeds in the unit of the country's signs, `speed_unit`)
 KMH_PER_MPH = 1.609344
 MPH_COUNTRIES = {"United Kingdom", "United States", "Puerto Rico"}   # signs read mph (the map data holds km/h)
 ROAD_MATCH_M = 8.0        # a path point is matched to roads within this distance
@@ -381,7 +380,7 @@ def describe_route(scene, lonlat, times, places=None, roundabout_ids=None):
                 kept.append(e)
         events = kept
 
-    return dict(version=VERSION, location=location, speed_unit="mph" if mph else "km/h",
+    return dict(location=location, speed_unit="mph" if mph else "km/h",
                 horizon_s=round(float(times[-1] - times[0]), 2), moving=moving,
                 path_length_m=round(length, 1), drive_side=scene["side"],
                 maneuver=_maneuver(xy, times, length),
