@@ -48,6 +48,8 @@ The licences are those stated by the providers (service capabilities, catalogue 
 - **Resolution.** The crops have 0.5 m per pixel. The Romanian orthophotos (1.5 m) and the Latvian tile cache (1.32 m; the
   open cache stops at cycle 3) are coarser, so their crops are upsampled and blurry. `gsd_m` in `sources.py` records the
   effective resolution of such sources.
+- **NAIP.** The newest flight available in the Planetary Computer catalogue at the time of the fetch is used, so a later
+  fetch can return newer imagery than an earlier one.
 - **Croatia.** The services need a personal key from a free account at the DGU geoportal (`DGU_AUTHKEY`). The key is
   personal and must not be shared. Without it the public endpoint adds a burned-in watermark, which is not used. The 2024
   flight covers part of the country and 2023 fills the rest.
