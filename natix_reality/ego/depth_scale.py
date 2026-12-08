@@ -32,12 +32,10 @@ import csv
 import json
 import os
 import queue as queue_mod
-import random
 import shutil
 import sys
 import time
 import traceback
-import zlib
 from pathlib import Path
 
 import numpy as np
@@ -115,13 +113,9 @@ def select_recordings(args):
         rel = video.relative_to(dataset_root)
         if countries is not None and rel.parts[0] not in countries:
             continue
-        if args.num_shards > 1 and zlib.crc32(str(rel).encode()) % args.num_shards != args.shard:
-            continue
         if not args.force and (work_dir / rel.with_suffix("") / "metric_scale.npz").exists():
             continue
         jobs.append({"video_path": str(video), "rel": str(rel.with_suffix("")), "status": status})
-    if args.shuffle:
-        random.Random(0).shuffle(jobs)
     return jobs[:args.limit] if args.limit else jobs
 
 
@@ -283,9 +277,6 @@ def main():
     ap.add_argument("--dataset_root", default=DATASET_ROOT)
     ap.add_argument("--countries", nargs="*", default=None)
     ap.add_argument("--limit", type=int, default=None, help="Only the first N selected recordings (testing)")
-    ap.add_argument("--shuffle", action="store_true", help="Shuffle the selection (with --limit: a random sample)")
-    ap.add_argument("--shard", type=int, default=0, help="This job's shard index (with --num_shards)")
-    ap.add_argument("--num_shards", type=int, default=1, help="Split the recordings across this many independent jobs")
     ap.add_argument("--force", action="store_true", help="Redo recordings that already have a metric_scale.npz")
     ap.add_argument("--retry_failed", action="store_true",
                     help="Also retry recordings that previously failed (ok=false in the output manifest)")

@@ -193,7 +193,7 @@ def gpu_worker(gpu_id, run_cfg, job_queue, result_queue, keep_frames, gps_fusion
                 run_cfg["params"], model, job["image_folder"], str(out_dir / "result.npz"), str(video_path),
                 run_cfg["extraction_fps"], fixed_intrinsics=job["fixed_intrinsics_str"],
                 shared_intrinsics=job["fixed_intrinsics_str"] is None,
-                undistort_maps_path=job.get("undistort_maps_path"), dense_log=run_cfg["dense_log"],
+                undistort_maps_path=job.get("undistort_maps_path"),
                 gps_csv=gps_csv, osm_region_pbf_path=region_pbf, osm_fallback_region_pbf_paths=fallback_pbfs,
                 gps_max_dt=run_cfg["gps_max_dt"])
 
@@ -429,8 +429,6 @@ def build_arg_parser():
     p.add_argument("--gps_fusion", action=argparse.BooleanOptionalAction, default=True,
                    help="Also align each trajectory to the road network using the sibling GPS CSV")
     p.add_argument("--force", action="store_true", help="Reprocess recordings even if they are already done")
-    p.add_argument("--dense_log", action="store_true",
-                   help="Also write the dense point cloud (result_points.pcd) per recording (large; for debugging)")
     # SLAM settings (SlamParams); overlapping_window_size and ref_view_strategy are not flags
     d = SlamParams()
     p.add_argument("--da3_checkpoint", default=d.da3_checkpoint)
@@ -455,7 +453,7 @@ def main():
         params=SlamParams(
             da3_checkpoint=args.da3_checkpoint, submap_size=args.submap_size, min_disparity=args.min_disparity,
             conf_threshold=args.conf_threshold, lc_thres=args.lc_thres),
-        extraction_fps=args.fps, gps_max_dt=args.gps_max_dt, dense_log=args.dense_log,
+        extraction_fps=args.fps, gps_max_dt=args.gps_max_dt,
     )
     BatchRun(args, recordings, run_cfg, Path(args.out_root)).run()
 
