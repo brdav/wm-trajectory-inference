@@ -18,7 +18,7 @@ REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 EXTRACTS="${EXTRACTS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/trajectories/_osm_extracts}"
 OSM_DATA="${OSM_DATA:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/data}"
-EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
+EDF_ENV="${EDF_ENV:-natix_reality}"
 EXTRA=()
 [ -n "${REGIONS:-}" ] && { IFS=, read -ra RL <<< "$REGIONS"; EXTRA+=(--regions "${RL[@]}"); }
 srun --environment="$EDF_ENV" python3 -u -m natix_reality.road_topology.places --extracts "$EXTRACTS" --out-dir "$OSM_DATA" \

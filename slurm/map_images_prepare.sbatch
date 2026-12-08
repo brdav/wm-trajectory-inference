@@ -26,7 +26,7 @@ EXTRACTS="${EXTRACTS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix
 OSM_DATA="${OSM_DATA:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/data}"
 PARALLEL="${PARALLEL:-10}"
 MEM_PER_REGION="${MEM_PER_REGION:-40G}"      # required: a step without --mem reserves the whole node and steps run one at a time
-EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
+EDF_ENV="${EDF_ENV:-natix_reality}"
 RUN="srun ${SRUN_EXTRA:-} --environment=$EDF_ENV"                      # a string: arrays cannot be exported to the xargs shell
 [ -n "${DRY_RUN:-}" ] && RUN="echo srun ${SRUN_EXTRA:-} --environment=$EDF_ENV"
 [ -z "${DRY_RUN:-}" ] && mkdir -p "$OSM_DATA"

@@ -23,11 +23,18 @@ The GPU steps run in a container built from the [Dockerfile](Dockerfile): the NV
 checkout.
 
 ```
-podman build -t vggtslam_image .
-enroot import -o vggtslam_image.sqsh podman://vggtslam_image
+podman build -t natix_reality .
+enroot import -o natix_reality.sqsh podman://natix_reality
 ```
 
-Register the squashfs file as a Pyxis environment; the job scripts use `vggtslam_env_ext` unless `EDF_ENV` says otherwise.
+Register the squashfs file as a Pyxis environment, `~/.edf/natix_reality.toml` (the job scripts use that name unless
+`EDF_ENV` says otherwise):
+
+```
+image = "/path/to/natix_reality.sqsh"
+mounts = ["/capstor", "/iopsstor"]       # the dataset, the scratch space and the checkout
+```
+
 Without a container, `pip install -e ".[slam,torch]"` installs the package, with `ffmpeg`, `osmium-tool` and the
 [`map_matching_2`](https://github.com/addy90/map-matching-2) binary on the `PATH` (the Dockerfile shows the aarch64
 workaround for Depth Anything 3).

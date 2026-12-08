@@ -30,7 +30,7 @@ FORMAT="${FORMAT:-webp}"
 QUALITY="${QUALITY:-90}"
 MAX_MISSING="${MAX_MISSING:-0.2}"   # a crop with more uncovered pixels gets no image
 WORKERS="${WORKERS:-60}"
-EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
+EDF_ENV="${EDF_ENV:-natix_reality}"
 SHARD="${SLURM_ARRAY_TASK_ID:-0}"
 EXTRA=()
 [ -n "${COUNTRIES:-}" ] && { IFS=, read -ra CL <<< "$COUNTRIES"; EXTRA+=(--countries "${CL[@]}"); }   # comma-separated folders

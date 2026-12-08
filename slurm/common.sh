@@ -8,7 +8,7 @@
 
 TRAJ_ROOT="${TRAJ_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/trajectories}"
 PIPELINE_DIR="$TRAJ_ROOT/_pipeline"
-EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"  # container environment of the steps; includes osmium for the map matching
+EDF_ENV="${EDF_ENV:-natix_reality}"  # container environment of the steps; includes osmium for the map matching
 
 # Model caches, filled by `python -m natix_reality.weights`: MODEL_CACHE/torch_hub (loop-closure model) and
 # MODEL_CACHE/huggingface (Depth Anything 3). The package derives TORCH_HOME and HF_HOME from MODEL_CACHE when it is

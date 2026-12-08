@@ -24,7 +24,7 @@ REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 TRAJ_ROOT="${TRAJ_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/trajectories}"
 EXTRACTS="${EXTRACTS:-$TRAJ_ROOT/_osm_extracts}"
-EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
+EDF_ENV="${EDF_ENV:-natix_reality}"
 EXTRA_ARGS="${EXTRA_ARGS:-}"
 mkdir -p "$EXTRACTS"
 srun --environment="$EDF_ENV" python3 -u -m natix_reality.osm.download_extracts \

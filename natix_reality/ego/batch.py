@@ -3,7 +3,7 @@
 
 Run once inside an allocation that has the container attached (see slurm/ego_odometry.sbatch):
 
-    srun --environment=vggtslam_env_ext python -m natix_reality.ego.batch --num_gpus 4 --workers_per_gpu 4
+    srun --environment=natix_reality python -m natix_reality.ego.batch --num_gpus 4 --workers_per_gpu 4
 
 Architecture:
   - One persistent GPU worker process per (GPU, worker slot). Each loads the geometry model once and then

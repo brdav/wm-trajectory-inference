@@ -1,8 +1,8 @@
 # Container image of the NATIX-Reality processing code: the GPU steps and the GPS/OSM map matching.
 # The image holds the dependencies only; the code is imported from a checkout (PYTHONPATH), so it never goes stale.
 #
-#   podman build -t vggtslam_image .
-#   enroot import -o vggtslam_image.sqsh podman://vggtslam_image
+#   podman build -t natix_reality .
+#   enroot import -o natix_reality.sqsh podman://natix_reality
 #
 # Target hardware: NVIDIA GH200 (linux/aarch64, sm_90). The NVIDIA PyTorch base image provides CUDA and a
 # CUDA-enabled torch for it (PyPI has no CUDA aarch64 torch wheel); everything else comes from pyproject.toml.
