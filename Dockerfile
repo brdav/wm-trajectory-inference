@@ -13,10 +13,11 @@ ENV DEBIAN_FRONTEND=noninteractive \
     TORCH_CUDA_ARCH_LIST="9.0+PTX" \
     UV_BREAK_SYSTEM_PACKAGES=1
 
-# ffmpeg: frame extraction. osmium-tool: the `osmium` CLI that prepares the OSM extracts for the map images.
+# ffmpeg: frame extraction. osmium-tool: the `osmium` CLI that prepares the OSM extracts for the map images. unzip: the
+# Romanian orthophoto zips use Deflate64, which Python's zipfile cannot read.
 # cmake, make, g++, python3-dev: build map-matching-2 below. git, wget: fetch its sources.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        git wget ffmpeg osmium-tool \
+        git wget ffmpeg osmium-tool unzip \
         cmake make g++ python3-dev python-is-python3 \
     && rm -rf /var/lib/apt/lists/*
 

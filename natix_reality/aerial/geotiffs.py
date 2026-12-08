@@ -1,13 +1,13 @@
 """Aerial imagery from bulk GeoTIFFs (Romania: MApN / AIGA orthophotos, 1.5 m/px).
 
-The zips listed as `downloads` of the source in sources.py are downloaded once (resumable) and unpacked into
-<tile cache>/_sheets/<source>/. The coordinate system the files declare may be wrong: for Romania it is the outdated
-datum EPSG:4317, which puts everything about 120 m off, so the `crs` of the source replaces it. The footprints of the
-files are indexed once (<dir>/_index.json) and painted with cog.paint_tiles.
+The zips listed as `downloads` of the source in sources.py are downloaded once (resumable) and unpacked with `unzip`
+into <tile cache>/_sheets/<source>/. The coordinate system the files declare may be wrong: for Romania it is the
+outdated datum EPSG:4317, which puts everything about 120 m off, so the `crs` of the source replaces it. The footprints
+of the files are indexed once (<dir>/_index.json) and painted with cog.paint_tiles.
 """
 import json
+import subprocess
 import time
-import zipfile
 from pathlib import Path
 
 import requests
@@ -42,8 +42,8 @@ def ensure_downloaded(cache, source: str, cfg: dict, sess, tries: int = 5) -> No
                 if k == tries - 1:
                     raise
                 time.sleep(2 ** k * 5)
-        with zipfile.ZipFile(part) as zf:
-            zf.extractall(directory)
+        # Info-ZIP unzip: the zips use Deflate64, which Python's zipfile cannot read
+        subprocess.run(["unzip", "-q", "-o", str(part), "-d", str(directory)], check=True)
         part.unlink()
         (directory / f".done_{name}").touch()
     (directory / ".downloaded").touch()
