@@ -39,7 +39,6 @@ import time
 import zipfile
 from collections import defaultdict
 from concurrent.futures import ProcessPoolExecutor
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -115,8 +114,7 @@ def build_updated_npz(old_bytes, ms, force):
         return None, "mismatch", {"why": "frame_ids differ"}
     exact = np.allclose(old["slam_poses"], ms["slam_poses"], rtol=0, atol=1e-6)
     stats = json.loads(str(ms["stats_json"])) if "stats_json" in ms.files else {}
-    info = {"source": "metric_depth", **DEFAULT_ESTIMATOR, **stats,
-            "integrated_at": datetime.now().isoformat(timespec="seconds")}
+    info = {"source": "metric_depth", **DEFAULT_ESTIMATOR, **stats}
     scale, reason, detail = float(ms["scale"]), "updated", None
     if not exact:
         al = align_scale(old["slam_poses"], ms["slam_poses"])
