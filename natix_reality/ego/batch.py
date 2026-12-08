@@ -47,6 +47,7 @@ from natix_reality.ego.undistort import session_cache_dir
 from natix_reality.osm.regions import region_candidates
 from natix_reality.paths import DATASET_ROOT, LOCAL_SCRATCH, OSM_EXTRACTS, SEGMENT_MANIFEST, TRAJ_ROOT, runs_manifest
 from natix_reality.segments import source_videos
+from natix_reality.weights import ensure_models
 
 # Frames go to node-local memory, not under the shared output filesystem: writing and deleting hundreds of small files
 # per recording there would exhaust its inode budget.
@@ -408,6 +409,7 @@ def build_arg_parser():
 
 def main():
     args = build_arg_parser().parse_args()
+    ensure_models()                                         # first run: downloads the pretrained models, once
     recordings = recordings_to_process(args.dataset_root, args.out_root, SCRATCH_DIR, args.countries,
                                        args.limit, args.force, args.osm_extracts_dir, args.segment_manifest)
     BatchRun(args, recordings, SLAM, Path(args.out_root)).run()

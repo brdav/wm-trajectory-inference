@@ -43,6 +43,7 @@ import numpy as np
 from natix_reality.config import DEPTH_SCALE, SLAM
 from natix_reality.ego.gpu_pool import cpu_threads, set_worker_env, start_workers
 from natix_reality.paths import DATASET_ROOT, LOCAL_SCRATCH, PIPELINE_DIR, WORK_DIR
+from natix_reality.weights import ensure_models
 
 # node-local scratch for the frames and the temporary dense point cloud (~0.5 GB per recording)
 SCRATCH_DIR = os.path.join(LOCAL_SCRATCH, "depth_scale")
@@ -285,6 +286,7 @@ def main():
     print(f"{len(jobs)} recordings to process", flush=True)
     if not jobs:
         return
+    ensure_models()                                         # first run: downloads the pretrained models, once
     Path(args.pipeline_dir).mkdir(parents=True, exist_ok=True)
     Path(args.work_dir).mkdir(parents=True, exist_ok=True)
 

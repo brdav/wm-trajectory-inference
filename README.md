@@ -65,8 +65,9 @@ and the environment wins over it. The layout is defined in [`natix_reality/paths
 [`slurm/paths.sh`](slurm/paths.sh). The same `.env` holds the Croatian key (below) and the name of the container
 environment (`EDF_ENV`).
 
-`python -m natix_reality.weights` downloads the pretrained models, with checksums, into `MODEL_CACHE`; run it once where
-there is internet access.
+The pretrained models (Depth Anything 3, SALAD and DINOv2 for the loop closure) are downloaded into `MODEL_CACHE` the
+first time a GPU step needs them, with checksums and pinned versions. On a cluster whose compute nodes have no internet
+access, run `python -m natix_reality.weights` once on a login node first.
 
 ## Running
 

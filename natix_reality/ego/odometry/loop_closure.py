@@ -34,6 +34,8 @@ class ImageRetrieval:
     def __init__(self, input_size=224):
         from salad.eval import load_model
 
+        from natix_reality.weights import ensure_models
+        ensure_models(hf=False)                            # downloads the SALAD and DINOv2 weights the first time
         ckpt_pth = os.path.join(torch.hub.get_dir(), "checkpoints/dino_salad.ckpt")
         self.model = load_model(ckpt_pth)
         self.model.eval()

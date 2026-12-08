@@ -1,4 +1,7 @@
-"""Downloads the pretrained models of the processing into the model caches.
+"""The pretrained models of the processing: downloaded into the model caches the first time they are needed.
+
+The GPU steps (natix_reality.ego.batch, natix_reality.ego.depth_scale) call `ensure_models()` before they start their
+workers, so nothing has to be fetched by hand. To fetch them ahead (compute nodes without internet access):
 
   python -m natix_reality.weights [--model_cache DIR] [--skip_hf]
 
@@ -12,12 +15,13 @@ natix_reality/paths.py); `TORCH_HOME` and `HF_HOME` override the two parts:
   Hugging Face hub.
 
 Downloaded files are verified against a SHA-256 checksum; files that are already present and valid are kept.
-Run it once on a machine with internet access; compute nodes may have none.
 """
 import argparse
 import hashlib
 import os
+import shutil
 import subprocess
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -46,13 +50,20 @@ def sha256(path: Path) -> str:
     return h.hexdigest()
 
 
-def fetch_checkpoint(url: str, expected: str, dest: Path) -> None:
-    """Downloads `url` to `dest` unless `dest` already has the expected checksum."""
-    if dest.exists() and sha256(dest) == expected:
+def hub_dir() -> Path:
+    """torch.hub's cache folder (TORCH_HOME is set from MODEL_CACHE when the package is imported)."""
+    return Path(os.environ.get("TORCH_HOME", Path.home() / ".cache" / "torch")) / "hub"
+
+
+def fetch_checkpoint(url: str, expected: str, dest: Path, trust_existing: bool = False) -> None:
+    """Downloads `url` to `dest` unless `dest` already has the expected checksum (`trust_existing`: unless it exists;
+    files are only ever put in place after their checksum is verified). The download goes to a file of its own, so
+    processes that fetch the same file at the same time do not disturb each other."""
+    if dest.exists() and (trust_existing or sha256(dest) == expected):
         print(f"ok       {dest}")
         return
     dest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = dest.with_name(dest.name + ".part")
+    tmp = dest.with_name(f"{dest.name}.{os.getpid()}.part")
     print(f"download {url}")
     urllib.request.urlretrieve(url, tmp)
     if sha256(tmp) != expected:
@@ -61,27 +72,52 @@ def fetch_checkpoint(url: str, expected: str, dest: Path) -> None:
     os.replace(tmp, dest)
 
 
-def fetch_dinov2(hub: Path) -> None:
-    """Checks out the pinned commit of the DINOv2 repository as `hub/facebookresearch_dinov2_main`."""
+def fetch_dinov2(hub: Path, trust_existing: bool = False) -> None:
+    """Checks out the pinned commit of the DINOv2 repository as `hub/facebookresearch_dinov2_main`. It is made in a
+    folder of its own and moved into place, so a half-finished clone is never mistaken for the repository."""
     repo = hub / "facebookresearch_dinov2_main"
+    if trust_existing and (repo / "hubconf.py").exists():
+        return
     if (repo / ".git").exists():
         head = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True)
         head = head.stdout.strip()
         if head == DINOV2_COMMIT and (repo / "hubconf.py").exists():
             print(f"ok       {repo}")
             return
-    repo.mkdir(parents=True, exist_ok=True)
-    print(f"clone    {DINOV2_REPO} @ {DINOV2_COMMIT[:7]}")
-    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(repo), "fetch", "-q", "--depth", "1", DINOV2_REPO, DINOV2_COMMIT], check=True)
-    subprocess.run(["git", "-C", str(repo), "checkout", "-q", "-f", "FETCH_HEAD"], check=True)
+    hub.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=".dinov2_", dir=hub))
+    try:
+        print(f"clone    {DINOV2_REPO} @ {DINOV2_COMMIT[:7]}")
+        subprocess.run(["git", "-C", str(tmp), "init", "-q"], check=True)
+        subprocess.run(["git", "-C", str(tmp), "fetch", "-q", "--depth", "1", DINOV2_REPO, DINOV2_COMMIT], check=True)
+        subprocess.run(["git", "-C", str(tmp), "checkout", "-q", "-f", "FETCH_HEAD"], check=True)
+        if repo.exists():
+            shutil.rmtree(repo)
+        os.rename(tmp, repo)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def fetch_hf(models) -> None:
     from huggingface_hub import snapshot_download
     for model in models:
-        print(f"download {model} (Hugging Face)")
-        snapshot_download(model)
+        try:
+            snapshot_download(model, local_files_only=True)
+            print(f"ok       {model} (Hugging Face)")
+        except Exception:                                  # not in the cache yet
+            print(f"download {model} (Hugging Face)")
+            snapshot_download(model)
+
+
+def ensure_models(hf: bool = True) -> None:
+    """Makes sure the pretrained models are in the model cache, downloading what is missing. Cheap when they are there:
+    files that were put in place are trusted without a checksum. Call it in the main process before workers start."""
+    hub = hub_dir()
+    for name, (url, digest) in CHECKPOINTS.items():
+        fetch_checkpoint(url, digest, hub / "checkpoints" / name, trust_existing=True)
+    fetch_dinov2(hub, trust_existing=True)
+    if hf:
+        fetch_hf(HF_MODELS)
 
 
 def main() -> None:
@@ -92,7 +128,7 @@ def main() -> None:
     if args.model_cache:
         os.environ["TORCH_HOME"] = os.path.join(args.model_cache, "torch_hub")
         os.environ["HF_HOME"] = os.path.join(args.model_cache, "huggingface")
-    hub = Path(os.environ.get("TORCH_HOME", Path.home() / ".cache" / "torch")) / "hub"
+    hub = hub_dir()
     for name, (url, digest) in CHECKPOINTS.items():
         fetch_checkpoint(url, digest, hub / "checkpoints" / name)
     fetch_dinov2(hub)
