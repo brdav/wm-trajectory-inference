@@ -66,10 +66,6 @@ class GraphMap:
 
         return overall_best_score, overall_best_submap_id, overall_best_frame_index
 
-    def get_loop_frame(self, loop):
-        """The frame of the earlier submap that a loop closure matched."""
-        return self.submaps[loop.detected_submap_id].get_frame_at_index(loop.detected_submap_frame)
-
     def ordered_submaps_by_key(self):
         for k in sorted(self.submaps):
             yield self.submaps[k]

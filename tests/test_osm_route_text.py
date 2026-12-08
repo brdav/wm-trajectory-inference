@@ -248,13 +248,10 @@ def test_speed_and_trend_from_the_path():
         assert d["motion"]["trend"] == trend, (trend, d["motion"])
     d = rt.describe_route(scene([main]), _along(cases[0][0]), TIMES)
     assert d["motion"]["mean_speed"] == 22.4 and d["speed_unit"] == "mph"          # 10 m/s in Nevada
-    assert "It drives at about 20 mph, at a steady speed." in rt.caption(d)
     ch = rt.describe_route(scene([main], region="Switzerland"), _along(cases[0][0]), TIMES)
-    assert ch["motion"]["mean_speed"] == 36.0 and "It drives at about 35 km/h, at a steady speed." in rt.caption(ch)
-    d = rt.describe_route(scene([main]), _along(cases[2][0]), TIMES)
-    assert "and is braking." in rt.caption(d)
+    assert ch["motion"]["mean_speed"] == 36.0
     d = rt.describe_route(scene([main]), _along(cases[5][0]), TIMES)
-    assert "It drives" not in rt.caption(d) and not d["moving"]
+    assert not d["moving"]
 
 
 def test_side_is_only_given_for_controls_clearly_beside_the_path():

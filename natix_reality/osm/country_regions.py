@@ -17,22 +17,3 @@ COUNTRY_CENTROIDS = {
     "Slovenia": (46.1, 14.8), "Spain": (40.0, -4.0), "Sweden": (62.0, 15.0),
     "Switzerland": (46.8, 8.2), "United Kingdom": (54.0, -2.5),
 }
-
-
-def nearest_countries(lat, lon, candidates=None):
-    """Returns country names from `candidates` (default: all of COUNTRY_CENTROIDS), ordered by
-    approximate distance from (lat, lon) -- nearest first. Same equirectangular approximation as
-    natix_reality/osm/us_regions.py's nearest_states (good enough for ordering purposes, see module
-    docstring), not true geodesic distance."""
-    import math
-
-    names = candidates if candidates is not None else COUNTRY_CENTROIDS.keys()
-    coslat = math.cos(math.radians(lat))
-
-    def dist2(name):
-        clat, clon = COUNTRY_CENTROIDS[name]
-        dlat = lat - clat
-        dlon = (lon - clon) * coslat
-        return dlat * dlat + dlon * dlon
-
-    return sorted(names, key=dist2)
