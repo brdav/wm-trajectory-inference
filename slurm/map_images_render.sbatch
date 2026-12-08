@@ -30,7 +30,6 @@ PATH_KIND="${PATH_KIND:-predicted}"        # predicted | map_matched: which ego 
 OSM_DATA="${OSM_DATA:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/data}"
 OUT="${OUT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/maps_${PATH_KIND:-predicted}}"   # folder named after the drawn path
 N_SHARDS="${N_SHARDS:-4}"
-FORMAT="${FORMAT:-webp}"
 WORKERS="${WORKERS:-256}"
 EDF_ENV="${EDF_ENV:-vggtslam_env_ext}"
 SHARD="${SLURM_ARRAY_TASK_ID:-0}"
@@ -42,7 +41,7 @@ EXTRA=()
 [ -n "${TEXT_ONLY:-}" ] && EXTRA+=(--text-only)     # only the descriptions, no images
 
 CMD=(python3 -u -m natix_reality.map_images.run --osm-data "$OSM_DATA" --out "$OUT" --path "$PATH_KIND"
-     --format "$FORMAT" --workers "$WORKERS" --shard "$SHARD/$N_SHARDS" "${EXTRA[@]}")
+     --workers "$WORKERS" --shard "$SHARD/$N_SHARDS" "${EXTRA[@]}")
 if [ -n "${DRY_RUN:-}" ]; then echo srun ${SRUN_EXTRA:-} --environment="$EDF_ENV" "${CMD[@]}"; exit 0; fi
 mkdir -p "$OUT"
 srun ${SRUN_EXTRA:-} --environment="$EDF_ENV" "${CMD[@]}"

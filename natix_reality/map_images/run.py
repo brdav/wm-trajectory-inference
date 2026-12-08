@@ -320,7 +320,7 @@ def _select_recordings(a):
         prefixes = tuple(f"{c}/" for c in a.countries)
         rows = [r for r in rows if r["recording"].startswith(prefixes)]
     # a hash order instead of a shuffle: the selection does not change when other recordings are added
-    rows.sort(key=lambda r: hashlib.sha1(f"{a.seed}:{r['recording']}".encode()).hexdigest())
+    rows.sort(key=lambda r: hashlib.sha1(r["recording"].encode()).hexdigest())
     return rows[:a.limit_recordings] if a.limit_recordings else rows
 
 
@@ -347,8 +347,7 @@ def main():
     ap.add_argument("--dataset-root", default=DATASET_ROOT)
     ap.add_argument("--release-root", default=RELEASE_ROOT, help="folder with the release session zips")
     ap.add_argument("--countries", nargs="*", help="e.g. Switzerland Japan 'United States'")
-    ap.add_argument("--limit-recordings", type=int, help="process only the first N recordings (in seeded hash order)")
-    ap.add_argument("--seed", type=int, default=0, help="seed of the stable recording order used by --limit-recordings")
+    ap.add_argument("--limit-recordings", type=int, help="process only the first N recordings (in a stable hash order)")
     ap.add_argument("--max-snippet-error-m", type=float, default=MAP_IMAGES.max_mean_deviation_m,
                     help="mean estimated-vs-map-matched distance over the drawn 5 s above which a segment is skipped "
                          "(<= 0 disables the gate)")
@@ -367,7 +366,6 @@ def main():
     ap.add_argument("--no-text", action="store_true", help="skip the route descriptions")
     ap.add_argument("--text-out", help="where the route text goes (default: --out with maps_ replaced by text_, else "
                                        "<out>_text); with --text-only it is --out")
-    ap.add_argument("--format", choices=["webp"], default="webp", help="lossless image format inside the zips")
     ap.add_argument("--shard", default="0/1",
                     help="i/N: process only sessions with hash(session) %% N == i (Slurm array)")
     ap.add_argument("--overwrite", action="store_true", help="redo sessions that are already in done_sessions*.txt")
