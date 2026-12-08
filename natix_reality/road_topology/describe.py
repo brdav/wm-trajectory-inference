@@ -26,7 +26,7 @@ from shapely.strtree import STRtree
 from natix_reality.map_images.regions import country_of
 from natix_reality.map_images.style import NON_VEHICLE
 
-VERSION = 2               # format version of the record (2: speeds in the unit of the country's signs, `speed_unit`)
+VERSION = 3               # format version of the record (3: no `motion` entry; 2: speeds in the unit of the country's signs, `speed_unit`)
 KMH_PER_MPH = 1.609344
 MPH_COUNTRIES = {"United Kingdom", "United States", "Puerto Rico"}   # signs read mph (the map data holds km/h)
 ROAD_MATCH_M = 8.0        # a path point is matched to roads within this distance
@@ -36,8 +36,6 @@ NO_LIMIT_KMH = 140.0      # the map data stores maxspeed=none (no limit, e.g. Ge
 SIDE_MIN_LATERAL_M = 3.0  # a control closer to the path than this sits on the road: no left / right is reported
 ACROSS_ROAD = {"crossing", "level_crossing", "calming", "mini_roundabout", "intersection", "t_junction", "fork",
                "roundabout"}                                  # events that span the road: no side
-TREND_MPS = 1.0           # speed change over the segment (and 10 % of the mean speed) that counts as a trend
-STOPPED_MPS = 1.0
 MIN_MOVE_M = 2.0          # shorter paths = standing still
 # largest lateral distance (m) from the path at which an event is reported
 LATERAL_M = dict(stop=12.0, give_way=12.0, signals=10.0, crossing=3.0, calming=3.5, level_crossing=3.5,
@@ -262,31 +260,6 @@ def _road_segments(matched, times, dists, mph=False):
     return segs
 
 
-def _motion(cum, times, mph=False):
-    """Speed over the segment from the path: mean, over the first and the last second, and its trend, in mph or km/h."""
-    t = times - times[0]
-    T = float(t[-1])
-    if T < 2.0:
-        return dict(mean_speed=None, start_speed=None, end_speed=None, trend=None)
-    v0 = float(np.interp(1.0, t, cum) - cum[0])
-    v1 = float(cum[-1] - np.interp(T - 1.0, t, cum))
-    mean = float(cum[-1] - cum[0]) / T
-    if mean < 0.3:
-        trend = "stationary"
-    elif v1 < STOPPED_MPS <= v0 - 1.0:
-        trend = "stopping"
-    elif v0 < STOPPED_MPS <= v1 - 1.0:
-        trend = "pulling_away"
-    elif v1 - v0 > max(TREND_MPS, 0.1 * mean):
-        trend = "accelerating"
-    elif v0 - v1 > max(TREND_MPS, 0.1 * mean):
-        trend = "braking"
-    else:
-        trend = "steady"
-    k = 3.6 / KMH_PER_MPH if mph else 3.6
-    return dict(mean_speed=round(mean * k, 1), start_speed=round(v0 * k, 1), end_speed=round(v1 * k, 1), trend=trend)
-
-
 def _maneuver(xy, times, length):
     """Maneuver from the turn between the first and the last second of the path: straight (< 15 degrees), slight (< 45),
     turn (< 135) or u_turn; stationary below MIN_MOVE_M."""
@@ -410,7 +383,7 @@ def describe_route(scene, lonlat, times, places=None, roundabout_ids=None):
 
     return dict(version=VERSION, location=location, speed_unit="mph" if mph else "km/h",
                 horizon_s=round(float(times[-1] - times[0]), 2), moving=moving,
-                path_length_m=round(length, 1), drive_side=scene["side"], motion=_motion(cum, times, mph),
+                path_length_m=round(length, 1), drive_side=scene["side"],
                 maneuver=_maneuver(xy, times, length),
                 roads=segs, events=events)
 

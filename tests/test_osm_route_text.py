@@ -237,23 +237,6 @@ def _along(speed_of_t):
     return np.column_stack([np.zeros(51), np.concatenate([[0.0], np.cumsum(0.5 * (v[1:] + v[:-1]) * np.diff(TIMES))])])
 
 
-def test_speed_and_trend_from_the_path():
-    main = road([(0, -30), (0, 400)])
-    cases = [(lambda t: 10.0, "steady"), (lambda t: 5.0 + 2.0 * t, "accelerating"),
-             (lambda t: 15.0 - 2.0 * t, "braking"), (lambda t: 8.0 * max(0.0, 1.0 - t / 3.0), "stopping"),
-             (lambda t: 8.0 * min(1.0, max(0.0, t - 1.0) / 2.0), "pulling_away"),
-             (lambda t: 0.0, "stationary")]
-    for fn, trend in cases:
-        d = rt.describe_route(scene([main]), _along(fn), TIMES)
-        assert d["motion"]["trend"] == trend, (trend, d["motion"])
-    d = rt.describe_route(scene([main]), _along(cases[0][0]), TIMES)
-    assert d["motion"]["mean_speed"] == 22.4 and d["speed_unit"] == "mph"          # 10 m/s in Nevada
-    ch = rt.describe_route(scene([main], region="Switzerland"), _along(cases[0][0]), TIMES)
-    assert ch["motion"]["mean_speed"] == 36.0
-    d = rt.describe_route(scene([main]), _along(cases[5][0]), TIMES)
-    assert not d["moving"]
-
-
 def test_side_is_only_given_for_controls_clearly_beside_the_path():
     main = road([(0, -30), (0, 100)])
     nodes = [node("signals", 0.8, 20, osm_id=1), node("signals", 6.0, 40, osm_id=2),
