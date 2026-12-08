@@ -38,6 +38,7 @@ from pathlib import Path
 
 import cv2
 
+from natix_reality import paths
 from natix_reality.aerial.render import AerialRenderer
 from natix_reality.aerial.sources import sources_of
 from natix_reality.config import AERIAL_IMAGES
@@ -174,9 +175,10 @@ def merge_bundle(job):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--maps", required=True, help="map output dir (index*.jsonl, one record per map image)")
-    ap.add_argument("--cache", required=True, help="tile cache written by fetch.py")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--maps", default=paths.map_images_dir(),
+                    help="map output dir (index*.jsonl, one record per map image)")
+    ap.add_argument("--cache", default=str(Path(paths.AERIAL_ROOT) / "tiles"), help="tile cache written by fetch.py")
+    ap.add_argument("--out", default=str(Path(paths.AERIAL_ROOT) / "images"), help="folder of the aerial images")
     ap.add_argument("--countries", nargs="*",
                     help="only these country folders of the dataset, e.g. Switzerland 'United States/Nevada'")
     ap.add_argument("--limit", type=int, help="random subset of this many records per bundle (test)")

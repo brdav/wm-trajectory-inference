@@ -2,9 +2,8 @@
 
   python -m natix_reality.weights [--model_cache DIR] [--skip_hf]
 
-The models go into the model cache, `--model_cache` or the environment variable `MODEL_CACHE`. Without either, the
-libraries' own defaults apply (`~/.cache/torch`, `~/.cache/huggingface`); `TORCH_HOME` and `HF_HOME` override the two
-parts:
+The models go into the model cache, `--model_cache` or `MODEL_CACHE` (default: `models/` under `DATA_ROOT`, see
+natix_reality/paths.py); `TORCH_HOME` and `HF_HOME` override the two parts:
 
 * `<cache>/torch_hub`: the SALAD checkpoint and the DINOv2 weights that the loop closure of the visual odometry needs,
   and the DINOv2 hub repository at the pinned commit (the loop closure loads the backbone with
@@ -87,7 +86,7 @@ def fetch_hf(models) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--model_cache", help="folder of the model caches (default: environment variable MODEL_CACHE)")
+    ap.add_argument("--model_cache", help="folder of the model caches (default: MODEL_CACHE)")
     ap.add_argument("--skip_hf", action="store_true", help="do not download the Depth Anything 3 models")
     args = ap.parse_args()
     if args.model_cache:

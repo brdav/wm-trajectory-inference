@@ -1,26 +1,78 @@
-"""Where the dataset and the pipeline's output live. The one place that knows the cluster paths.
+"""Where the inputs, the outputs and the caches live: the one place that knows the folder layout.
 
-Each location can be overridden with an environment variable of the same name (the sbatch files
-pass them through); scripts also take them as command-line flags.
+Everything sits under `DATA_ROOT` (default: `data/` in the current directory):
+
+    DATA_ROOT/
+      dataset/            DATASET_ROOT       input: the videos with their GPS logs and camera metadata
+      segments.parquet    SEGMENT_MANIFEST   input: one row per segment
+      osm_extracts/       OSM_EXTRACTS       OpenStreetMap extracts, one per country (step 1)
+      trajectories/       TRAJ_ROOT          ego step: per-session zips; `_pipeline/` holds its records
+      release/            RELEASE_ROOT       ego step: the released trajectories (recordings.jsonl + zips)
+      osm_prepared/       OSM_DATA           map-image step: the extracts converted for rendering, places
+      map_images/         MAP_IMAGES_ROOT    maps_<path>/ (images) and text_<path>/ (descriptions)
+      aerial/             AERIAL_ROOT        tiles/ (downloaded orthophotos) and images/ (the crops)
+      models/             MODEL_CACHE        pretrained weights (`python -m natix_reality.weights`)
+      work/               WORK_DIR           transient files (depth-scale intermediates)
+
+Each location can be set by an environment variable of the same name, in the shell or in the file `.env` at the root of
+the checkout (`NAME=value` per line; see `.env.example`). The job scripts read the same file (`slurm/paths.sh`
+repeats the layout above; tests/test_paths.py checks that the two agree).
 """
 import os
+import tempfile
+from pathlib import Path
 
-DATASET_ROOT = os.environ.get("DATASET_ROOT", "/capstor/store/cscs/swissai/ab036/datasets/natix")
-TRAJ_ROOT = os.environ.get("TRAJ_ROOT", "/capstor/store/cscs/swissai/ab036/processed_datasets/natix/trajectories")
-SEGMENT_MANIFEST = os.environ.get(
-    "SEGMENT_MANIFEST", "/capstor/store/cscs/swissai/ab036/processed_datasets/natix/manifest/samples_24fps.parquet")
+REPO_DIR = Path(__file__).resolve().parent.parent
 
-# records of the post-processing stages (quality-control csv, depth-scale manifest, integration log, logs)
+
+def load_env_file(path=None):
+    """Set the `NAME=value` lines of the file (default: `.env` in the checkout, or the file `ENV_FILE` names) as
+    environment variables; the environment itself takes precedence."""
+    path = path or os.environ.get("ENV_FILE") or REPO_DIR / ".env"
+    if not Path(path).is_file():
+        return
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            name, value = line.split("=", 1)
+            os.environ.setdefault(name.strip(), value.strip().strip("\"'"))
+
+
+load_env_file()
+
+
+def _get(name, default):
+    return os.environ.get(name) or str(default)
+
+
+DATA_ROOT = os.path.abspath(_get("DATA_ROOT", "data"))
+DATASET_ROOT = _get("DATASET_ROOT", Path(DATA_ROOT) / "dataset")
+SEGMENT_MANIFEST = _get("SEGMENT_MANIFEST", Path(DATA_ROOT) / "segments.parquet")
+OSM_EXTRACTS = _get("OSM_EXTRACTS", Path(DATA_ROOT) / "osm_extracts")
+TRAJ_ROOT = _get("TRAJ_ROOT", Path(DATA_ROOT) / "trajectories")
+RELEASE_ROOT = _get("RELEASE_ROOT", Path(DATA_ROOT) / "release")
+OSM_DATA = _get("OSM_DATA", Path(DATA_ROOT) / "osm_prepared")
+MAP_IMAGES_ROOT = _get("MAP_IMAGES_ROOT", Path(DATA_ROOT) / "map_images")
+AERIAL_ROOT = _get("AERIAL_ROOT", Path(DATA_ROOT) / "aerial")
+MODEL_CACHE = _get("MODEL_CACHE", Path(DATA_ROOT) / "models")
+WORK_DIR = _get("WORK_DIR", Path(DATA_ROOT) / "work")
+
+# Node-local scratch (RAM disk where there is one) for extracted video frames: hundreds of small files per recording
+# would exhaust the inode budget of a shared file system.
+LOCAL_SCRATCH = _get("LOCAL_SCRATCH", Path("/dev/shm" if os.path.isdir("/dev/shm") else tempfile.gettempdir())
+                     / "natix_reality")
+
+# records of the ego step: run log, quality-control csv, depth-scale manifest, integration log
 PIPELINE_DIR = os.path.join(TRAJ_ROOT, "_pipeline")
-
-# Stage 1 appends one row per processed recording here; the later stages read it.
+# the visual odometry appends one row per processed recording here; the later stages read it
 RUNS_FILE = os.path.join("_pipeline", "ego_runs.jsonl")
 
 
 def runs_manifest(traj_root):
-    """Path of the stage-1 run log under a trajectory root."""
+    """Path of the run log under a trajectory root."""
     return os.path.join(traj_root, RUNS_FILE)
 
 
-# The released ego trajectories (recordings.jsonl + one zip per session), written by natix_reality.ego.export.
-RELEASE_ROOT = os.environ.get("RELEASE_ROOT", os.path.join(TRAJ_ROOT, "release"))
+def map_images_dir(path_kind="predicted"):
+    """Folder of the map images that draw the `path_kind` path (predicted | map_matched)."""
+    return os.path.join(MAP_IMAGES_ROOT, f"maps_{path_kind}")

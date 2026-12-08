@@ -23,6 +23,8 @@ from pathlib import Path
 
 import numpy as np
 
+from natix_reality.paths import OSM_DATA, OSM_EXTRACTS
+
 KINDS = ("city", "town", "village")
 NAME_KEYS = ("name:en", "int_name", "name:ja-Latn", "name:ja_rm", "name")
 
@@ -93,8 +95,9 @@ def main():
     import pyarrow.parquet as pq
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--extracts", required=True, help="folder with <region>.osm.pbf files")
-    ap.add_argument("--out-dir", required=True, help="where _places.parquet and _roundabout_ways.parquet are written")
+    ap.add_argument("--extracts", default=OSM_EXTRACTS, help="folder with <region>.osm.pbf files")
+    ap.add_argument("--out-dir", default=OSM_DATA,
+                    help="where _places.parquet and _roundabout_ways.parquet are written")
     ap.add_argument("--regions", nargs="*", help="file stems to read (default: all)")
     ap.add_argument("--workers", type=int, default=1, help="extracts read in parallel")
     a = ap.parse_args()

@@ -10,6 +10,10 @@ dist/
 
 # Local files
 .env
+data/
+logs/*
+!logs/.gitkeep
+slurm-*.out
 .claude/
 .vscode/
 .idea/

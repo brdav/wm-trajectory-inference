@@ -56,6 +56,7 @@ from natix_reality.map_images.style import (
     crop_geometry,
 )
 from natix_reality.map_images.tags import infer_road_lanes, infer_road_speeds
+from natix_reality.paths import OSM_DATA
 
 __all__ = ["AREA_PRIORITY", "BG", "COL", "NON_VEHICLE", "ROADS", "MapRenderer", "Regions", "country_of",
            "crop_geometry", "draw_legend", "drive_side", "fetch_regions", "prepare", "region_dir"]
@@ -346,13 +347,13 @@ def main(argv=None):
     p = sub.add_parser("prepare", help="PBF -> tile files of classified features")
     p.add_argument("--country", required=True, help="region key, e.g. Japan or \"United States/Nevada\"")
     p.add_argument("--pbf", required=True)
-    p.add_argument("--root", required=True)
+    p.add_argument("--root", default=OSM_DATA, help="folder of the prepared map data")
     p.add_argument("--bbox", help="minlon,minlat,maxlon,maxlat (needs osmium-tool)")
     p.add_argument("--node-cache", help="file for pyosmium's sparse_file_array (large countries)")
     p.add_argument("--no-prefilter", action="store_true")
 
     p = sub.add_parser("regions", help="download Geofabrik boundary polygons -> <root>/_regions.json")
-    p.add_argument("--root", required=True)
+    p.add_argument("--root", default=OSM_DATA)
 
     p = sub.add_parser("legend", help="render the legend of all map features (colours, symbols, markings)")
     p.add_argument("--out", required=True)

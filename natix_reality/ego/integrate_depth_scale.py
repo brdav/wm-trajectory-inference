@@ -44,9 +44,9 @@ from pathlib import Path
 import numpy as np
 
 from natix_reality.config import DEPTH_SCALE
-from natix_reality.paths import PIPELINE_DIR, TRAJ_ROOT
+from natix_reality.paths import PIPELINE_DIR, TRAJ_ROOT, WORK_DIR
 
-DEFAULT_WORK_DIR = os.path.join(os.environ.get("SCRATCH", "/tmp"), "natix_metric_scale_work")
+DEFAULT_WORK_DIR = os.path.join(WORK_DIR, "depth_scale")
 NEW_KEYS = ("metric_scale", "metric_poses", "metric_scale_json")
 MAX_ALIGN_RESID = 0.05  # max |rerun - aligned stored| position residual / path length to transfer a scale
 # Estimator settings of metric_scale_json; the values stored with the scale take precedence.

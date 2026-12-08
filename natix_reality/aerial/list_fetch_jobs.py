@@ -11,11 +11,12 @@ import json
 from pathlib import Path
 
 from natix_reality.aerial.sources import sources_of
+from natix_reality.paths import OSM_DATA
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--osm-data", required=True, help="dir with _regions.json (the region list of the OSM data)")
+    ap.add_argument("--osm-data", default=OSM_DATA, help="dir with _regions.json (the region list of the OSM data)")
     ap.add_argument("--regions", nargs="*", help="only these (default: all)")
     ap.add_argument("--us-groups", type=int, default=3)
     a = ap.parse_args()

@@ -167,7 +167,7 @@ class TestReleaseRow:
              "fixed_intrinsics": True, "pose_source": source, "pose_source_reason": reason,
              "qc": {"n_keyframes": 200, "fused_over_gps_len": 0.98, "fused_max_window_mps": 6.5},
              "metric_scale": {"source": "gps_fusion", "scale": 9.4},
-             "gps_fusion": {"region_used": "/x/_osm_extracts/Croatia.osm.pbf", "map_match_error_mean_m": 2.3,
+             "gps_fusion": {"region_used": "/x/osm_extracts/Croatia.osm.pbf", "map_match_error_mean_m": 2.3,
                             "map_match_error_max_m": 7.7}}
         r.update(extra)
         return r

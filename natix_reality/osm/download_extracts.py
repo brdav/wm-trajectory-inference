@@ -22,6 +22,7 @@ import sys
 import urllib.request
 
 from natix_reality.osm.geofabrik import BASE, all_targets
+from natix_reality.paths import OSM_EXTRACTS
 
 
 def _head_size(path):
@@ -55,7 +56,7 @@ def _index_one(dest):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--out_dir", required=True)
+    p.add_argument("--out_dir", default=OSM_EXTRACTS, help="folder of the extracts")
     p.add_argument("--workers", type=int, default=6, help="Concurrent downloads")
     p.add_argument("--index_workers", type=int, default=4,
                    help="Concurrent spatial-index builds (processes); a large country can need several GB of RAM")

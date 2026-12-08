@@ -45,12 +45,12 @@ from natix_reality.ego.gpu_pool import cpu_threads, set_worker_env, start_worker
 from natix_reality.ego.session_pack import session_zip_path
 from natix_reality.ego.undistort import session_cache_dir
 from natix_reality.osm.regions import region_candidates
-from natix_reality.paths import DATASET_ROOT, SEGMENT_MANIFEST, TRAJ_ROOT, runs_manifest
+from natix_reality.paths import DATASET_ROOT, LOCAL_SCRATCH, OSM_EXTRACTS, SEGMENT_MANIFEST, TRAJ_ROOT, runs_manifest
 from natix_reality.segments import source_videos
 
 # Frames go to node-local memory, not under the shared output filesystem: writing and deleting hundreds of small files
 # per recording there would exhaust its inode budget.
-SCRATCH_DIR = "/dev/shm/natix_reality_frames"
+SCRATCH_DIR = os.path.join(LOCAL_SCRATCH, "frames")
 FFMPEG_THREADS = 0           # ffmpeg -threads for decoding (0 = auto)
 
 
@@ -399,18 +399,17 @@ def build_arg_parser():
                         "Each worker holds its own model copy, so mind the GPU memory")
     p.add_argument("--num_extract_workers", type=int, default=64, help="Concurrent ffmpeg extraction workers")
     p.add_argument("--force", action="store_true", help="Reprocess recordings even if they are already done")
-    p.add_argument("--osm_extracts_dir", type=str, default=None,
+    p.add_argument("--osm_extracts_dir", default=OSM_EXTRACTS,
                    help="Directory of pre-downloaded OSM region extracts, one per country (and US state), "
                         "see natix_reality/osm/download_extracts.py. A recording without a matching "
-                        "extract skips GPS fusion. Default: <out_root>/_osm_extracts")
+                        "extract skips GPS fusion")
     return p
 
 
 def main():
     args = build_arg_parser().parse_args()
-    osm_extracts_dir = args.osm_extracts_dir or str(Path(args.out_root) / "_osm_extracts")
     recordings = recordings_to_process(args.dataset_root, args.out_root, SCRATCH_DIR, args.countries,
-                                       args.limit, args.force, osm_extracts_dir, args.segment_manifest)
+                                       args.limit, args.force, args.osm_extracts_dir, args.segment_manifest)
     BatchRun(args, recordings, SLAM, Path(args.out_root)).run()
 
 

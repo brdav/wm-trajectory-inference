@@ -21,11 +21,13 @@ import threading
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import cv2
 import numpy as np
 import requests
 
+from natix_reality import paths
 from natix_reality.aerial import cog, geotiffs, native, sheets
 from natix_reality.aerial.sources import SOURCES, ZOOM, is_available, sources_of, tile_url, tiles_in_source
 from natix_reality.aerial.tiles import (
@@ -173,8 +175,9 @@ def _fetch_source(cache, src, sel_xy, sess, lim, workers):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--maps", required=True, help="map output dir (index*.jsonl, one record per map image)")
-    ap.add_argument("--cache", required=True, help="tile cache")
+    ap.add_argument("--maps", default=paths.map_images_dir(),
+                    help="map output dir (index*.jsonl, one record per map image)")
+    ap.add_argument("--cache", default=str(Path(paths.AERIAL_ROOT) / "tiles"), help="tile cache")
     ap.add_argument("--regions", nargs="+", required=True)
     ap.add_argument("--limit-segments", type=int, help="random subset of segments per region (pilot)")
     ap.add_argument("--rate", type=float, default=10.0, help="max requests per second (all workers)")

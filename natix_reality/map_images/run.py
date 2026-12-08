@@ -54,9 +54,10 @@ from pyproj import CRS, Transformer
 from scipy.interpolate import PchipInterpolator
 from shapely import wkt
 
+from natix_reality import paths
 from natix_reality.config import MAP_IMAGES
 from natix_reality.map_images.renderer import MapRenderer
-from natix_reality.paths import DATASET_ROOT, RELEASE_ROOT, SEGMENT_MANIFEST
+from natix_reality.paths import DATASET_ROOT, OSM_DATA, RELEASE_ROOT, SEGMENT_MANIFEST
 from natix_reality.road_topology import describe
 from natix_reality.road_topology.places import PlaceIndex, load_roundabout_ids
 from natix_reality.segments import read_segments
@@ -335,8 +336,9 @@ def _segments_by_recording(a, recordings):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--osm-data", required=True, help="prepared map root (renderer prepare; needs _regions.json)")
-    ap.add_argument("--out", required=True, help="output root (one zip per session plus index/unplottable/done files)")
+    ap.add_argument("--osm-data", default=OSM_DATA, help="prepared map root (renderer prepare; needs _regions.json)")
+    ap.add_argument("--out", help="output root, one zip per session plus index/unplottable/done files "
+                                  "(default: maps_<path> under MAP_IMAGES_ROOT)")
     ap.add_argument("--path", choices=["map_matched", "predicted"], default="predicted")
     ap.add_argument("--recordings", default=f"{RELEASE_ROOT}/recordings.jsonl",
                     help="recordings.jsonl of the ego-trajectory export (only the placed recordings are used)")
@@ -356,6 +358,7 @@ def main():
                     help="i/N: process only sessions with hash(session) %% N == i (Slurm array)")
     ap.add_argument("--overwrite", action="store_true", help="redo sessions that are already in done_sessions*.txt")
     a = ap.parse_args()
+    a.out = a.out or paths.map_images_dir(a.path)
     if a.text_only and a.no_text:
         ap.error("--text-only and --no-text exclude each other")
 

@@ -4,21 +4,13 @@
 #   REPO_DIR       checkout of this repository (sbatch runs a copy of the job script, so it cannot locate it itself)
 #   SELF           path of the job script inside the checkout, used to resubmit it
 #   MAX_RESUBMITS  backstop against burning allocation hours when a job crash-loops
-# Every location below can be overridden from the environment.
+# The locations (TRAJ_ROOT, ...) come from slurm/paths.sh.
 
-TRAJ_ROOT="${TRAJ_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/trajectories}"
-PIPELINE_DIR="$TRAJ_ROOT/_pipeline"
-EDF_ENV="${EDF_ENV:-natix_reality}"  # container environment of the steps; includes osmium for the map matching
-
-# Model caches, filled by `python -m natix_reality.weights`: MODEL_CACHE/torch_hub (loop-closure model) and
-# MODEL_CACHE/huggingface (Depth Anything 3). The package derives TORCH_HOME and HF_HOME from MODEL_CACHE when it is
-# imported; setting either variable overrides its part.
-export MODEL_CACHE="${MODEL_CACHE:-/capstor/store/cscs/swissai/ab036/checkpoints}"
-export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"  # the package is imported from the checkout
+source "$REPO_DIR/slurm/paths.sh"
 
 STOP_FILE="$PIPELINE_DIR/STOP"  # touch it to stop the chain of jobs
 RESUBMIT_COUNT_FILE="$PIPELINE_DIR/.resubmit_count"
-mkdir -p "$PIPELINE_DIR/logs"
+mkdir -p "$PIPELINE_DIR" "$LOG_DIR"
 
 # Read here, before the GPU workers load the shared filesystem: the trap below must not wait on a slow read.
 RESUBMIT_COUNT=$(cat "$RESUBMIT_COUNT_FILE" 2>/dev/null || echo 0)
@@ -38,7 +30,7 @@ resubmit_or_stop() {
         return
     fi
     echo "=== resubmitting (#$RESUBMIT_COUNT) to continue with the remaining recordings ($reason) ==="
-    sbatch --output="$PIPELINE_DIR/logs/%x_%j.log" "$SELF"
+    sbatch --output="$LOG_DIR/%x_%j.log" "$SELF"
     # After sbatch, best effort: a slow write must never block the chain.
     echo "$RESUBMIT_COUNT" > "$RESUBMIT_COUNT_FILE" 2>/dev/null || true
 }

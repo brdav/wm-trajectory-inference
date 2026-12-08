@@ -1,13 +1,11 @@
 #!/bin/bash
 #SBATCH --job-name=aerial_fetch
-#SBATCH --account=ab036
-#SBATCH --partition=normal
 #SBATCH --time=12:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=64
 #SBATCH --mem=128G
-#SBATCH --output=/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite/logs/%x_%j.log
+#SBATCH --output=logs/%x_%j.log
 #
 # Downloads the orthophoto tiles that the aerial images need (natix_reality/aerial/fetch.py, sources.py, LICENSES.md) into
 # the tile cache: one process per region that has a source (the US states are split over US_GROUPS processes), PAR
@@ -28,18 +26,14 @@
 # with `pip install --target $PYLIBS rasterio` and set PYLIBS.
 set -u
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
-if [ -f "$REPO_DIR/.env" ]; then set -a; . "$REPO_DIR/.env"; set +a; fi     # personal keys, see .env.example
-export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
-AERIAL_ROOT="${AERIAL_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite}"
-MAPS="${MAPS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/maps_predicted}"   # map-image index: where the crops are
-OSM_DATA="${OSM_DATA:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/data}"       # _regions.json: the region list
+source "$REPO_DIR/slurm/paths.sh"
+MAPS="${MAPS:-$MAP_IMAGES_ROOT/maps_predicted}"        # map-image index: where the crops are
 CACHE="${CACHE:-$AERIAL_ROOT/tiles}"
 PAR="${PAR:-8}"                  # processes at a time
 RATE="${RATE:-10}"               # requests per second, per process (tile/WMS sources)
 WORKERS="${WORKERS:-16}"         # threads per process
 US_WORKERS="${US_WORKERS:-24}"
 US_GROUPS="${US_GROUPS:-3}"
-EDF_ENV="${EDF_ENV:-natix_reality}"
 [ -n "${PYLIBS:-}" ] && export PYTHONPATH="$PYLIBS${PYTHONPATH:+:$PYTHONPATH}"
 EXTRA=()
 [ -n "${LIMIT_SEGMENTS:-}" ] && EXTRA+=(--limit-segments "$LIMIT_SEGMENTS")

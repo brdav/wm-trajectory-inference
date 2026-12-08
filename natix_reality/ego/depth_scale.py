@@ -42,12 +42,12 @@ import numpy as np
 
 from natix_reality.config import DEPTH_SCALE, SLAM
 from natix_reality.ego.gpu_pool import cpu_threads, set_worker_env, start_workers
-from natix_reality.paths import DATASET_ROOT, PIPELINE_DIR
+from natix_reality.paths import DATASET_ROOT, LOCAL_SCRATCH, PIPELINE_DIR, WORK_DIR
 
 # node-local scratch for the frames and the temporary dense point cloud (~0.5 GB per recording)
-SCRATCH_DIR = "/dev/shm/natix_reality_depth_scale"
+SCRATCH_DIR = os.path.join(LOCAL_SCRATCH, "depth_scale")
 FFMPEG_THREADS = 0
-DEFAULT_WORK_DIR = os.path.join(os.environ.get("SCRATCH", "/tmp"), "natix_metric_scale_work")
+DEFAULT_WORK_DIR = os.path.join(WORK_DIR, "depth_scale")
 MANIFEST_NAME = "manifest_metric_scale.jsonl"
 
 

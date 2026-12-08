@@ -1,14 +1,12 @@
 #!/bin/bash
 #SBATCH --job-name=aerial_render
-#SBATCH --account=ab036
-#SBATCH --partition=normal
 #SBATCH --time=04:00:00
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=64
 #SBATCH --mem=128G
 #SBATCH --requeue
-#SBATCH --output=/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite/logs/%x_%j.log
+#SBATCH --output=logs/%x_%j.log
 #
 # Renders the aerial image of every segment that has a map image (natix_reality/aerial/run.py) from the tile cache of
 # slurm/aerial_fetch.sbatch; run it after the download has finished. One zip per country folder and month in OUT, plus
@@ -20,9 +18,8 @@
 #   COUNTRIES="Switzerland" LIMIT=50 sbatch --partition=debug --time=00:30:00 slurm/aerial_render.sbatch   # small test first
 set -u
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
-export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
-AERIAL_ROOT="${AERIAL_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite}"
-MAPS="${MAPS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/maps_predicted}"
+source "$REPO_DIR/slurm/paths.sh"
+MAPS="${MAPS:-$MAP_IMAGES_ROOT/maps_predicted}"        # the map images whose index says where the crops are
 CACHE="${CACHE:-$AERIAL_ROOT/tiles}"
 OUT="${OUT:-$AERIAL_ROOT/images}"
 N_SHARDS="${N_SHARDS:-1}"
@@ -30,7 +27,6 @@ FORMAT="${FORMAT:-webp}"
 QUALITY="${QUALITY:-90}"
 MAX_MISSING="${MAX_MISSING:-0.2}"   # a crop with more uncovered pixels gets no image
 WORKERS="${WORKERS:-60}"
-EDF_ENV="${EDF_ENV:-natix_reality}"
 SHARD="${SLURM_ARRAY_TASK_ID:-0}"
 EXTRA=()
 [ -n "${COUNTRIES:-}" ] && { IFS=, read -ra CL <<< "$COUNTRIES"; EXTRA+=(--countries "${CL[@]}"); }   # comma-separated folders

@@ -32,21 +32,47 @@ Register the squashfs file as a Pyxis environment, `~/.edf/natix_reality.toml` (
 
 ```
 image = "/path/to/natix_reality.sqsh"
-mounts = ["/capstor", "/iopsstor"]       # the dataset, the scratch space and the checkout
+mounts = ["/path/to/storage"]            # everything the job reads and writes: DATA_ROOT and the checkout
 ```
 
 Without a container, `pip install -e ".[slam,torch]"` installs the package, with `ffmpeg`, `osmium-tool` and the
 [`map_matching_2`](https://github.com/addy90/map-matching-2) binary on the `PATH` (the Dockerfile shows the aarch64
 workaround for Depth Anything 3).
 
-`python -m natix_reality.weights` downloads the pretrained models, with checksums, into the model cache `$MODEL_CACHE`; run it once where there is internet access. The job scripts default
-`MODEL_CACHE` to `/capstor/store/cscs/swissai/ab036/checkpoints`. Dataset paths are in `natix_reality/paths.py` and can be
-overridden with environment variables of the same name.
+## Configuration
+
+Everything lives under one folder, `DATA_ROOT` (default `data/` in the directory you work from):
+
+```
+data/
+  dataset/            input: the videos with their GPS logs and camera metadata
+  segments.parquet    input: the segment manifest
+  osm_extracts/       step 1: OpenStreetMap extracts
+  trajectories/       step 2: working output of the ego trajectory (per-session zips, run log, quality control)
+  release/            step 2: the released trajectories (recordings.jsonl and one zip per session)
+  osm_prepared/       step 3: the extracts converted for rendering, city names and roundabouts
+  map_images/         step 3: maps_<path>/ (images and index) and text_<path>/ (descriptions)
+  aerial/             step 4: tiles/ (downloaded orthophotos) and images/ (the crops)
+  models/             pretrained weights
+  work/               transient files
+```
+
+Set `DATA_ROOT` to put it elsewhere; any single folder (`DATASET_ROOT`, `SEGMENT_MANIFEST`, `TRAJ_ROOT`, `RELEASE_ROOT`,
+`OSM_EXTRACTS`, `OSM_DATA`, `MAP_IMAGES_ROOT`, `AERIAL_ROOT`, `MODEL_CACHE`, `WORK_DIR`) can be moved by its own variable,
+for example when the videos are on another file system. Put the settings in a file `.env` in the checkout (copy
+[`.env.example`](.env.example); git ignores it) or export them; the Python code and the job scripts read the same file,
+and the environment wins over it. The layout is defined in [`natix_reality/paths.py`](natix_reality/paths.py) and
+[`slurm/paths.sh`](slurm/paths.sh). The same `.env` holds the Croatian key (below) and the name of the container
+environment (`EDF_ENV`).
+
+`python -m natix_reality.weights` downloads the pretrained models, with checksums, into `MODEL_CACHE`; run it once where
+there is internet access.
 
 ## Running
 
-Submit the job scripts in `slurm/` from the root of the checkout. The steps depend on each other and run in this order;
-every step is resumable.
+Submit the job scripts in `slurm/` from the root of the checkout; the logs go to `logs/` there. They set no account or
+partition: give them to `sbatch` (`--account`, `--partition`) or set `SBATCH_ACCOUNT` and `SBATCH_PARTITION`. The steps
+depend on each other and run in this order; every step is resumable.
 
 1. **OSM extracts** (once, and for every new country). One extract per country or US state, from Geofabrik. The GPS step
    and the map images read them; a recording without a matching extract skips the GPS step.
@@ -71,15 +97,15 @@ every step is resumable.
    ```
 4. **Aerial images.** `aerial_fetch` downloads the orthophoto tiles that the segments of the map index need (for Romania
    the two bulk zips, about 20 GB, once) and `aerial_render` cuts the crops. The Croatian services need a personal key
-   (free account at the DGU geoportal): put it into a `.env` file in the checkout (`DGU_AUTHKEY=<key>`, see `.env.example`;
-   git ignores the file) or export `DGU_AUTHKEY` before `sbatch`. Without it the Croatian sources are skipped.
+   (free account at the DGU geoportal): set `DGU_AUTHKEY=<key>` in `.env` or the environment; without it the Croatian
+   sources are skipped.
    ```
    sbatch slurm/aerial_fetch.sbatch
    sbatch slurm/aerial_render.sbatch
    ```
 
-The header of each script lists its options. To try a few recordings, point `TRAJ_ROOT` and `SEGMENT_MANIFEST` at a scratch
-folder and a small manifest (see `slurm/ego_odometry.sbatch`).
+The header of each script lists its options. To try a few recordings, point `DATA_ROOT` (or `TRAJ_ROOT` and `SEGMENT_MANIFEST`) at a
+scratch folder and a small manifest (see `slurm/ego_odometry.sbatch`).
 
 ## Tests
 

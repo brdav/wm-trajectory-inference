@@ -1,4 +1,4 @@
-"""MODEL_CACHE sets the torch.hub and Hugging Face caches (natix_reality/__init__.py). CPU only."""
+"""MODEL_CACHE (default: DATA_ROOT/models) sets the torch.hub and Hugging Face caches (natix_reality/__init__.py)."""
 import os
 import subprocess
 import sys
@@ -8,7 +8,7 @@ REPO = Path(__file__).resolve().parent.parent
 
 
 def caches(**env):
-    base = {k: v for k, v in os.environ.items() if k not in ("MODEL_CACHE", "TORCH_HOME", "HF_HOME")}
+    base = {k: v for k, v in os.environ.items() if k not in ("MODEL_CACHE", "DATA_ROOT", "TORCH_HOME", "HF_HOME")}
     code = "import natix_reality, os; print(os.environ.get('TORCH_HOME')); print(os.environ.get('HF_HOME'))"
     out = subprocess.run([sys.executable, "-c", code], env={**base, **env, "PYTHONPATH": str(REPO)},
                          capture_output=True, text=True, check=True).stdout.split("\n")
@@ -24,5 +24,5 @@ def test_each_cache_can_be_overridden():
     assert caches(MODEL_CACHE="/models", TORCH_HOME="/t") == ("/t", "/models/huggingface")
 
 
-def test_without_model_cache_nothing_is_set():
-    assert caches() == ("None", "None")
+def test_the_default_is_under_the_data_root():
+    assert caches(DATA_ROOT="/d") == ("/d/models/torch_hub", "/d/models/huggingface")
