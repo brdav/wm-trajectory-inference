@@ -7,6 +7,19 @@ from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
+class SlamParams:
+    """Visual odometry (natix_reality.ego.odometry): settings shared by every recording."""
+    da3_checkpoint: str = "depth-anything/DA3-GIANT-1.1"  # local dir or Hugging Face repo id
+    ref_view_strategy: str = "middle"                    # how DA3 picks the reference view of a submap
+    submap_size: int = 16                                # new frames per submap, excluding overlap/loop-closure frames
+    overlapping_window_size: int = 2                     # frames shared between consecutive submaps
+    min_disparity: float = 25.0                          # minimum mean optical-flow disparity to take a keyframe
+    conf_threshold: float = 25.0                         # percentage of lowest-confidence points to filter out
+    lc_thres: float = 0.95                               # image-retrieval threshold for loop closures, [0, 1]
+    lc_min_match_score: float = 0.95                     # minimum reprojection match ratio to keep a loop closure
+
+
+@dataclass(frozen=True)
 class TrajectoryChecks:
     """Quality control of the ego trajectory of a recording (natix_reality.ego.quality)."""
     gps_pairing_max_dt_s: float = 0.5        # a keyframe is paired with the GPS fix closest in time, within this
@@ -22,6 +35,20 @@ class TrajectoryChecks:
     max_map_match_error_m: float = 10.0
     static_max_gps_extent_m: float = 30.0    # < min_keyframes keyframes and a GPS extent below this: static
     min_gps_length_m: float = 30.0           # below this the GPS track is jitter-dominated: no length ratio
+
+
+@dataclass(frozen=True)
+class GpsAlignment:
+    """Placement of the trajectory with GPS and OSM (natix_reality.ego.gps_osm.alignment)."""
+    max_iters: int = 50                      # alternations of map matching and alignment
+    patience: int = 2                        # stop after this many without a closer fit to the matched route
+    icp_max_iters: int = 30                  # iterations of one rigid fit
+    rot_tol_deg: float = 0.02                # convergence: rotation and shift below these
+    trans_tol_m: float = 0.02
+    map_buffer_margin_m: float = 100.0       # margin added to the radius of the road-network crop
+    map_match_fallback_error_m: float = 8.0  # above this mean error the raw GPS is matched on the manual network
+    max_plausible_speed_mps: float = 45.0    # a fit implying a longer path than this speed allows is refused
+    min_reverse_run: int = 5                 # consecutive backward steps that end the primary leg
 
 
 @dataclass(frozen=True)
@@ -61,8 +88,10 @@ class AerialImages:
     max_missing_fraction: float = 0.2        # a crop with more uncovered pixels gets no image
 
 
+SLAM = SlamParams()
 CHECKS = TrajectoryChecks()
 DEPTH_CHECK = DepthCrossCheck()
+GPS_ALIGNMENT = GpsAlignment()
 DEPTH_SCALE = DepthScale()
 MAP_IMAGES = MapImages()
 AERIAL_IMAGES = AerialImages()

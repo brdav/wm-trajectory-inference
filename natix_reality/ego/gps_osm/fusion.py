@@ -43,7 +43,7 @@ def classify_error(e):
 
 
 def run_gps_fusion(rotations, translations, frame_ids, extraction_fps, gps_csv, network_dir,
-                   region_pbf_path, fallback_region_pbf_paths=None, max_dt=0.5, label=""):
+                   region_pbf_path, fallback_region_pbf_paths=None, label=""):
     """Fuse an ego trajectory with the recording's GPS log and the road network of its OSM region extract.
 
     Never raises. Returns (gps_fusion_info, fused): fused is None unless fusion placed the trajectory, else a
@@ -56,7 +56,7 @@ def run_gps_fusion(rotations, translations, frame_ids, extraction_fps, gps_csv, 
         (fused_rot, fused_trans, scale, matches, matched_line, snapped, region_used,
          network_profile) = align_trajectory_to_roads(
             rotations, translations, frame_ids, extraction_fps, gps, str(network_dir), str(region_pbf_path),
-            max_dt=max_dt, fallback_region_pbf_path=[str(p) for p in fallback_region_pbf_paths or []] or None)
+            fallback_region_pbf_path=[str(p) for p in fallback_region_pbf_paths or []] or None)
         used_fallback = region_used is not None and region_used != str(region_pbf_path)
         info = {"region_used": region_used, "used_fallback": used_fallback,
                 "network_profile_used": network_profile,

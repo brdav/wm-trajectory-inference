@@ -56,7 +56,7 @@ every step is resumable.
    `road_topology_places` extracts the city names and roundabouts that the descriptions use, and `map_images_render` needs
    the export of step 2 and both of them.
    The map image shows the path of the next five seconds; the run below draws the estimated path. The road-snapped
-   version is a second run of `map_images_render` with `PATH_KIND=map_matched NO_TEXT=1`.
+   variant is a second run of `map_images_render` with `PATH_KIND=map_matched NO_TEXT=1`.
    ```
    sbatch slurm/map_images_prepare.sbatch
    sbatch slurm/road_topology_places.sbatch

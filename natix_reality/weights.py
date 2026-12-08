@@ -22,8 +22,7 @@ import subprocess
 import urllib.request
 from pathlib import Path
 
-from natix_reality.config import DEPTH_SCALE
-from natix_reality.ego.odometry.params import SlamParams
+from natix_reality.config import DEPTH_SCALE, SLAM
 
 DINOV2_REPO = "https://github.com/facebookresearch/dinov2.git"
 DINOV2_COMMIT = "7764ea0f912e53c92e82eb78a2a1631e92725fc8"
@@ -37,7 +36,7 @@ CHECKPOINTS = {
         "https://dl.fbaipublicfiles.com/dinov2/dinov2_vitb14/dinov2_vitb14_pretrain.pth",
         "0b8b82f85de91b424aded121c7e1dcc2b7bc6d0adeea651bf73a13307fad8c73"),
 }
-HF_MODELS = (SlamParams.da3_checkpoint, DEPTH_SCALE.model)
+HF_MODELS = (SLAM.da3_checkpoint, DEPTH_SCALE.model)
 
 
 def sha256(path: Path) -> str:

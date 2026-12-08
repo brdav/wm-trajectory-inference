@@ -196,7 +196,7 @@ def run_slam(params, model, image_folder, fixed_intrinsics=None, shared_intrinsi
 
 def run_video(params, model, image_folder, log_path, video, extraction_fps, fixed_intrinsics=None,
               shared_intrinsics=False, undistort_maps_path=None, dense_log=False, gps_csv=None,
-              osm_region_pbf_path=None, osm_fallback_region_pbf_paths=None, gps_max_dt=0.5):
+              osm_region_pbf_path=None, osm_fallback_region_pbf_paths=None):
     """Process one recording: run_slam on its frames, save the trajectory to `log_path` (result.npz) and, with
     `gps_csv`, fuse it with the GPS track and the road network and save again.
 
@@ -218,7 +218,7 @@ def run_video(params, model, image_folder, log_path, video, extraction_fps, fixe
     network_dir = os.path.join(os.path.dirname(log_path) or ".", "osm_network")
     gps_fusion_info, fused = run_gps_fusion(
         rotations, translations, frame_ids, extraction_fps, gps_csv, network_dir, osm_region_pbf_path,
-        osm_fallback_region_pbf_paths, max_dt=gps_max_dt, label=str(video))
+        osm_fallback_region_pbf_paths, label=str(video))
     fused = fused or {}
     # rewrites the same result.npz: the odometry fields unchanged, plus what the fusion produced
     results.save_result_npz(

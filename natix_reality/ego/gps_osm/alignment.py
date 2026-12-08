@@ -9,7 +9,7 @@ import os
 
 import numpy as np
 
-from natix_reality.config import CHECKS
+from natix_reality.config import CHECKS, GPS_ALIGNMENT
 
 
 def _umeyama_similarity(src, dst):
@@ -151,7 +151,7 @@ def _runs(mask):
     return runs
 
 
-def _detect_primary_leg(translations, rotations, min_reverse_run=5):
+def _detect_primary_leg(translations, rotations, min_reverse_run=GPS_ALIGNMENT.min_reverse_run):
     """Mask of the longest part of the trajectory that never moves backward.
 
     A frame interval is reversing when the displacement points against the camera's facing direction; runs of at
@@ -359,10 +359,7 @@ def _refine_placement(net, prepared_dir, network_profile, R_cur, t_cur, full_xz_
 
 
 def align_trajectory_to_roads(rotations, translations, frame_ids, extraction_fps, gps, network_dir,
-                               osm_region_pbf_path, max_dt=0.5, max_iters=50, rot_tol_deg=0.02,
-                               trans_tol_m=0.02, map_buffer_margin_m=100.0, fallback_region_pbf_path=None,
-                               icp_max_iters=30, patience=2, map_match_fallback_error_m=8.0,
-                               max_plausible_speed_mps=45.0):
+                               osm_region_pbf_path, fallback_region_pbf_path=None):
     """Scale and place the ego trajectory in the world from GPS and OSM, without changing its shape.
 
     Only a uniform scale and a rotation + translation in the ground plane are applied. Steps:
@@ -388,14 +385,7 @@ def align_trajectory_to_roads(rotations, translations, frame_ids, extraction_fps
         network is cropped from.
     fallback_region_pbf_path: one path or a list tried in order if the region has no roads near the fixes
         (recordings are sometimes filed under the wrong country; see natix_reality/osm/regions.py).
-    max_dt: max seconds between a keyframe and a GPS fix to pair them.
-    max_iters / patience: cap on step 3's iterations / stop after this many without improvement.
-    icp_max_iters, rot_tol_deg, trans_tol_m: ICP iteration cap and convergence tolerances.
-    map_buffer_margin_m: margin added to the network crop radius.
-    map_match_fallback_error_m: retry the raw-GPS map match on the "manual_drivable" network above this mean
-        deviation, and keep it only if it does better.
-    max_plausible_speed_mps: reject a step 1 fit implying a larger trajectory than this speed allows, before
-        the expensive map matching.
+    The thresholds are those of `GPS_ALIGNMENT` and `CHECKS.gps_pairing_max_dt_s` in natix_reality/config.py.
 
     Returns (fused_rot, fused_trans, scale, matches, matched_line, snapped, region_used, network_profile).
     matched_line / snapped are a fresh map match of the FULL trajectory at its final placement (None if no
@@ -405,6 +395,11 @@ def align_trajectory_to_roads(rotations, translations, frame_ids, extraction_fps
     from pyproj import Transformer
 
     from natix_reality.ego.gps_osm.map_match import run_map_match
+
+    c = GPS_ALIGNMENT
+    max_dt, max_iters, patience, icp_max_iters = CHECKS.gps_pairing_max_dt_s, c.max_iters, c.patience, c.icp_max_iters
+    rot_tol_deg, trans_tol_m, map_buffer_margin_m = c.rot_tol_deg, c.trans_tol_m, c.map_buffer_margin_m
+    map_match_fallback_error_m, max_plausible_speed_mps = c.map_match_fallback_error_m, c.max_plausible_speed_mps
 
     rotations, translations = relevel_to_global_down(rotations, translations)
     matches = match_gps_to_frames(frame_ids, extraction_fps, gps, max_dt=max_dt)

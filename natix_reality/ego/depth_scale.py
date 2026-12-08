@@ -40,8 +40,9 @@ from pathlib import Path
 
 import numpy as np
 
-from natix_reality.config import DEPTH_SCALE  # noqa: E402
-from natix_reality.paths import DATASET_ROOT, PIPELINE_DIR  # noqa: E402
+from natix_reality.config import DEPTH_SCALE, SLAM
+from natix_reality.ego.gpu_pool import cpu_threads, set_worker_env, start_workers
+from natix_reality.paths import DATASET_ROOT, PIPELINE_DIR
 
 # node-local scratch for the frames and the temporary dense point cloud (~0.5 GB per recording)
 SCRATCH_DIR = "/dev/shm/natix_reality_depth_scale"
@@ -190,21 +191,17 @@ def estimate_scale(slam_poses, frame_ids, points_xyz, frames_dir, K, undistort, 
 
 def worker(gpu_id, cfg, job_q, res_q):
     """Process jobs from `job_q` on one GPU; one result dict per job goes to `res_q`."""
-    os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
-    for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
-                "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
-        os.environ[var] = str(cfg["cpu_threads"])
+    set_worker_env(gpu_id, cfg["cpu_threads"])
     import torch
     from depth_anything_3.api import DepthAnything3
 
     from natix_reality.ego import frames as frame_prep
     from natix_reality.ego.odometry import pipeline
-    from natix_reality.ego.odometry.params import SlamParams
     from natix_reality.ego.undistort import load_undistort_maps, undistort_frame
     torch.set_num_threads(cfg["cpu_threads"])
 
     # the default SLAM settings of the batch run
-    params = SlamParams()
+    params = SLAM
     model = pipeline.load_model(params, "cuda")
     metric_model = DepthAnything3.from_pretrained(DEPTH_SCALE.model).to("cuda")
 
@@ -295,16 +292,12 @@ def main():
     ctx = mp.get_context("spawn")
     job_q, res_q = ctx.Queue(), ctx.Queue()
     n_workers = args.num_gpus * args.workers_per_gpu
-    cfg = dict(vars(args))
-    cfg["cpu_threads"] = max(1, (os.cpu_count() or 1) // (n_workers + 1))
+    cfg = dict(vars(args), cpu_threads=cpu_threads(n_workers))
     for job in jobs:
         job_q.put(job)
     for _ in range(n_workers):
         job_q.put(None)
-    workers = [ctx.Process(target=worker, args=(g, cfg, job_q, res_q))
-               for g in range(args.num_gpus) for _ in range(args.workers_per_gpu)]
-    for w in workers:
-        w.start()
+    workers = start_workers(ctx, worker, args.num_gpus, args.workers_per_gpu, cfg, job_q, res_q)
 
     done = n_ok = 0
     crashed = False
