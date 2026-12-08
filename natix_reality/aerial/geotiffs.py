@@ -15,6 +15,12 @@ import requests
 from natix_reality.aerial import cog
 
 
+def _size(sess, url) -> int:
+    """Size of the file at `url` in bytes (0 if the server does not tell)."""
+    r = sess.head(url, allow_redirects=True, timeout=120)
+    return int(r.headers.get("Content-Length") or 0) if r.ok else 0
+
+
 def ensure_downloaded(cache, source: str, cfg: dict, sess, tries: int = 5) -> None:
     """Download and unpack the zips of the source into its folder, unless that has been done. A download that
     breaks off is resumed (HTTP range request) at the next try or the next run."""
@@ -31,8 +37,10 @@ def ensure_downloaded(cache, source: str, cfg: dict, sess, tries: int = 5) -> No
             start = part.stat().st_size if part.exists() else 0
             headers = {"Range": f"bytes={start}-"} if start else {}
             try:
+                if start and start >= _size(sess, url):              # complete already (the server answers a range
+                    break                                            # request past the end with 500, not 416)
                 with sess.get(url, stream=True, timeout=120, headers=headers) as r:
-                    if r.status_code != 416:                          # 416: the file is complete already
+                    if r.status_code != 416:
                         r.raise_for_status()
                         with open(part, "ab" if r.status_code == 206 else "wb") as f:
                             for chunk in r.iter_content(1 << 20):
