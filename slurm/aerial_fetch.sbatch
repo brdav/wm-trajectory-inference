@@ -20,13 +20,15 @@
 #          slurm/aerial_fetch.sbatch                # small test first (comma-separated regions, random subset of segments)
 #   DRY_RUN=1 bash slurm/aerial_fetch.sbatch      # print the process list (needs numpy and shapely in the shell)
 #
-# Croatia needs a personal key of the DGU geoportal (free account at geoportal.dgu.hr): export it as DGU_AUTHKEY before
-# sbatch. Without it the Croatian sources are skipped; the key is never written to the logs.
+# Croatia needs a personal key of the DGU geoportal (free account at geoportal.dgu.hr): put DGU_AUTHKEY=<key> into a
+# file `.env` in the checkout (see .env.example; the file is not tracked by git) or export it before sbatch. Without it
+# the Croatian sources are skipped; the key is never written to the logs.
 # Romania is a bulk download (two zips, about 20 GB), done once into $CACHE/_sheets/ro_mapn2020/ before its tiles are cut.
 # rasterio (NAIP, Niedersachsen, Poland, Romania) must be importable in the container; if the image lacks it, install it
 # with `pip install --target $PYLIBS rasterio` and set PYLIBS.
 set -u
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
+if [ -f "$REPO_DIR/.env" ]; then set -a; . "$REPO_DIR/.env"; set +a; fi     # personal keys, see .env.example
 export PYTHONPATH="$REPO_DIR${PYTHONPATH:+:$PYTHONPATH}"
 AERIAL_ROOT="${AERIAL_ROOT:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/satellite}"
 MAPS="${MAPS:-/capstor/store/cscs/swissai/ab036/processed_datasets/natix/osm_bev/maps_predicted}"   # map-image index: where the crops are

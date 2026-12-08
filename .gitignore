@@ -9,6 +9,7 @@ dist/
 .ruff_cache/
 
 # Local files
+.env
 .claude/
 .vscode/
 .idea/

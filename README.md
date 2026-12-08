@@ -71,8 +71,8 @@ every step is resumable.
    ```
 4. **Aerial images.** `aerial_fetch` downloads the orthophoto tiles that the segments of the map index need (for Romania
    the two bulk zips, about 20 GB, once) and `aerial_render` cuts the crops. The Croatian services need a personal key
-   (free account at the DGU geoportal): export it as `DGU_AUTHKEY` before `sbatch`; without it the Croatian sources are
-   skipped.
+   (free account at the DGU geoportal): put it into a `.env` file in the checkout (`DGU_AUTHKEY=<key>`, see `.env.example`;
+   git ignores the file) or export `DGU_AUTHKEY` before `sbatch`. Without it the Croatian sources are skipped.
    ```
    sbatch slurm/aerial_fetch.sbatch
    sbatch slurm/aerial_render.sbatch
@@ -89,7 +89,6 @@ step or the renderers need a run on a few recordings before and after; `tests/co
 
 ## License
 
-The code is released under the MIT license ([LICENSE](LICENSE)). Third-party notices are in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The licenses of the orthophoto sources are in
+The code is released under the MIT license ([LICENSE](LICENSE)). The licenses of the orthophoto sources are in
 [natix_reality/aerial/LICENSES.md](natix_reality/aerial/LICENSES.md); OpenStreetMap data is © OpenStreetMap contributors
 (ODbL).
