@@ -32,6 +32,11 @@ RUN uv pip install --system --no-cache -r /tmp/pyproject.toml --extra slam \
     && uv pip install --system --no-cache --no-deps depth-anything-3==0.1.1 \
     && python -c "import pathlib, site; m = pathlib.Path(site.getsitepackages()[0]) / 'pycolmap'; m.mkdir(exist_ok=True); (m / '__init__.py').write_text('# placeholder, see Dockerfile\\n')"
 
+# DINOv2, the backbone of the loop-closure model SALAD: SALAD would fetch its code from GitHub at run time; it is
+# installed here at a pinned commit instead (without dependencies: its requirements pin an old torch).
+RUN uv pip install --system --no-cache --no-deps \
+    "dinov2 @ git+https://github.com/facebookresearch/dinov2.git@7764ea0f912e53c92e82eb78a2a1631e92725fc8"
+
 # map-matching-2 (https://github.com/addy90/map-matching-2) snaps a GPS track onto the OSM road network; it has no
 # Python bindings, natix_reality/ego/gps_osm/map_match.py calls the `map_matching_2` binary. Its CMake needs >= 4.2 and
 # C++20 `std::format` (GCC 13+; the base image has 11), so a throwaway Miniforge supplies the compiler for this build.

@@ -35,7 +35,8 @@ image = "/path/to/natix_reality.sqsh"
 mounts = ["/path/to/storage"]            # everything the job reads and writes: DATA_ROOT and the checkout
 ```
 
-Without a container, `pip install -e ".[slam,torch]"` installs the package, with `ffmpeg`, `osmium-tool` and the
+Without a container, `pip install -e ".[slam,torch]"` installs the package, plus `pip install --no-deps "dinov2 @ git+https://github.com/facebookresearch/dinov2.git@7764ea0f912e53c92e82eb78a2a1631e92725fc8"` (the Dockerfile has the
+pinned line), with `ffmpeg`, `osmium-tool` and the
 [`map_matching_2`](https://github.com/addy90/map-matching-2) binary on the `PATH` (the Dockerfile shows the aarch64
 workaround for Depth Anything 3).
 
@@ -65,7 +66,7 @@ and the environment wins over it. The layout is defined in [`natix_reality/paths
 [`slurm/paths.sh`](slurm/paths.sh). The same `.env` holds the Croatian key (below) and the name of the container
 environment (`EDF_ENV`).
 
-The pretrained models (Depth Anything 3, SALAD and DINOv2 for the loop closure) are downloaded into `MODEL_CACHE` the
+The pretrained models (Depth Anything 3 and SALAD for the loop closure) are downloaded into `MODEL_CACHE` the
 first time a GPU step needs them, with checksums and pinned versions. On a cluster whose compute nodes have no internet
 access, run `python -m natix_reality.weights` once on a login node first.
 

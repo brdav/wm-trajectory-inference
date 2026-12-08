@@ -25,7 +25,6 @@ def test_checksum_mismatch_leaves_no_file(tmp_path):
 
 
 def test_pinned_values_are_well_formed():
-    assert len(weights.DINOV2_COMMIT) == 40
     for _, digest in weights.CHECKPOINTS.values():
         assert len(digest) == 64
 
@@ -35,12 +34,9 @@ def test_ensure_models_downloads_nothing_when_everything_is_in_place(tmp_path, m
     for name in weights.CHECKPOINTS:
         (hub / "checkpoints").mkdir(parents=True, exist_ok=True)
         (hub / "checkpoints" / name).write_bytes(b"x")            # not the real file: trusted without a checksum
-    (hub / "facebookresearch_dinov2_main").mkdir(parents=True)
-    (hub / "facebookresearch_dinov2_main" / "hubconf.py").write_text("")
     monkeypatch.setenv("TORCH_HOME", str(tmp_path / "torch_hub"))
 
     def no_network(*args, **kwargs):
         raise AssertionError("tried to download")
     monkeypatch.setattr(weights.urllib.request, "urlretrieve", no_network)
-    monkeypatch.setattr(weights.subprocess, "run", no_network)
     weights.ensure_models(hf_models=())

@@ -1,6 +1,7 @@
 """Loop-closure candidates by image retrieval with SALAD descriptors."""
 import os
 from typing import NamedTuple
+from unittest import mock
 
 import torch
 import torchvision.transforms as T
@@ -28,6 +29,15 @@ class LoopMatch(NamedTuple):
     detected_submap_frame: int
 
 
+def _local_dinov2(repo, name, *args, **kwargs):
+    """Stands in for `torch.hub.load("facebookresearch/dinov2", name)`, which SALAD calls to build its backbone: the
+    DINOv2 code of the installed `dinov2` package (pinned in the Dockerfile) instead of a download from GitHub, and no
+    DINOv2 weights, since the SALAD checkpoint holds every weight of the model."""
+    assert repo == "facebookresearch/dinov2", repo
+    from dinov2.hub import backbones
+    return getattr(backbones, name)(pretrained=False)
+
+
 class ImageRetrieval:
     """SALAD global descriptors of the frames; the retrieval distance is the L2 distance between them."""
 
@@ -35,9 +45,10 @@ class ImageRetrieval:
         from salad.eval import load_model
 
         from natix_reality.weights import ensure_models
-        ensure_models(hf_models=())                      # downloads the SALAD and DINOv2 weights the first time
+        ensure_models(hf_models=())                      # downloads the SALAD checkpoint the first time
         ckpt_pth = os.path.join(torch.hub.get_dir(), "checkpoints/dino_salad.ckpt")
-        self.model = load_model(ckpt_pth)
+        with mock.patch.object(torch.hub, "load", _local_dinov2):
+            self.model = load_model(ckpt_pth)
         self.model.eval()
         self.transform = input_transform((input_size, input_size))
 
