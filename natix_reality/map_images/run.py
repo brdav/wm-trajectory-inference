@@ -20,7 +20,7 @@ example after a reversal) is unplottable as well.
 
 Road-topology description (natix_reality.road_topology.describe; --no-text skips it): for every image the location,
 driving side and the road along the path with the controls and junctions ahead, as a structured record and as sentences
-(`caption`, and `caption_no_motion` without the speed and acceleration of the ego vehicle). The text is kept apart from
+(`caption`, which says nothing about the motion of the ego vehicle). The text is kept apart from
 the images, in --text-out (default: the sibling of --out with `maps_` replaced by `text_`). With --text-only only the
 text is written (no images; --out is then the text folder).
 
@@ -247,11 +247,10 @@ def process_recording(row, segments, opts, files, texts):
             files.append((name + IMAGE_EXT, _encode_webp(np.ascontiguousarray(o["image"][:, :, ::-1]))))
         route = describe.describe_route(o["scene"], ll, tau - t0, _STATE["places"], _STATE["roundabouts"]) \
             if opts["text"] else None
-        captions = {}
+        text = None
         if route is not None:
-            captions = dict(caption=describe.caption(route),
-                            caption_no_motion=describe.caption(route, ego_motion=False))
-            texts.append(dict(name=name + IMAGE_EXT, segment_id=seg["segment_id"], **captions, **route))
+            text = describe.caption(route)
+            texts.append(dict(name=name + IMAGE_EXT, segment_id=seg["segment_id"], caption=text, **route))
         records.append(dict(
             image=f"{session_rel}.zip::{name}{IMAGE_EXT}", recording=row["recording"], segment_id=seg["segment_id"],
             segment_index=int(seg["segment_index"]), start_frame=int(seg["start_frame"]), t0_s=round(t0, 2),
@@ -263,7 +262,7 @@ def process_recording(row, segments, opts, files, texts):
             map_match_error_mean_m=(row.get("map_match_error_m") or {}).get("mean"),
             snippet_err_mean_m=None if err_mean is None else round(err_mean, 2),
             snippet_err_max_m=None if err_max is None else round(err_max, 2),
-            caption=captions.get("caption"), caption_no_motion=captions.get("caption_no_motion")))
+            caption=text))
         n_made += 1
     return records, skipped, unplottable
 
@@ -296,7 +295,7 @@ def process_session(job):
         unplottable += u
         skipped.update(sk)
     if files or texts:
-        no_caption = [{k: v for k, v in r.items() if k not in describe.CAPTION_KEYS} for r in records]
+        no_caption = [{k: v for k, v in r.items() if k != "caption"} for r in records]
         if opts["text_only"]:                               # --out is the text folder
             _write_zip(opts["out"], session_rel, [("index.jsonl", _jsonl(records)),
                                                   ("unplottable.jsonl", _jsonl(unplottable)),
@@ -423,7 +422,7 @@ def main():
             for rec in recs:
                 if text_index is not None:
                     text_index.write(json.dumps(rec) + "\n")
-                    rec = {k: v for k, v in rec.items() if k not in describe.CAPTION_KEYS}
+                    rec = {k: v for k, v in rec.items() if k != "caption"}
                 index.write(json.dumps(rec) + "\n")
             donef.write(sess + "\n")                         # after the zip is in place: safe to resume from this file
             for f in (index, unplot, donef, text_index):

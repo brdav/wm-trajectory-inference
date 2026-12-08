@@ -104,7 +104,7 @@ def test_turn_and_standing_still():
     m = rt.describe_route(scene([]), xy, TIMES)["maneuver"]
     assert m["kind"] == "turn" and m["direction"] == "right" and 60 < m["turn_deg"] < 95
     still = rt.describe_route(scene([road([(-20, 0), (20, 0)])]), np.zeros((51, 2)), TIMES)
-    assert not still["moving"] and still["events"] == [] and "standing" in rt.caption(still)
+    assert not still["moving"] and still["events"] == [] and "standing" not in rt.caption(still)
     assert "No mapped road" in rt.caption(rt.describe_route(scene([]), north(), TIMES))
 
 
@@ -278,12 +278,11 @@ def test_drive_side_is_stated_and_the_uk_drives_on_the_left():
     assert d["drive_side"] == "left" and "Traffic drives on the left." in rt.caption(d)
 
 
-def test_caption_without_ego_motion():
+def test_caption_says_nothing_about_ego_motion():
     main = road([(0, -30), (0, 400)])
     d = rt.describe_route(scene([main]), _along(lambda t: 5.0 + 2.0 * t), TIMES)
-    assert "is accelerating" in rt.caption(d)
-    cap = rt.caption(d, ego_motion=False)
+    cap = rt.caption(d)
     assert "It drives" not in cap and "accelerating" not in cap and "mph" not in cap and "goes straight" in cap
     d = rt.describe_route(scene([main]), _along(lambda t: 0.0), TIMES)
-    plain = rt.caption(d, ego_motion=False)
-    assert "standing on" in rt.caption(d) and plain.startswith("Location") and "standing" not in plain
+    plain = rt.caption(d)
+    assert plain.startswith("Location") and "standing" not in plain

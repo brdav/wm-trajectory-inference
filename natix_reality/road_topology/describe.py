@@ -486,19 +486,6 @@ def _event_phrase(e):
     return f"{_where(e['dist_from_start_m'], 'at about')}: {name}"
 
 
-def _motion_phrase(d):
-    """'It drives at about 30 km/h and is braking.' from the stored motion record."""
-    m = d.get("motion")
-    if not m or m.get("mean_speed") is None or m["trend"] == "stationary":
-        return None
-    speed = f"about {max(5, 5 * round(m['mean_speed'] / 5))} {d['speed_unit']}"
-    return {"steady": f"It drives at {speed}, at a steady speed.",
-            "accelerating": f"It drives at {speed} and is accelerating.",
-            "braking": f"It drives at {speed} and is braking.",
-            "stopping": f"It brakes to a stop (average speed {speed}).",
-            "pulling_away": f"It pulls away from standstill (average speed {speed})."}[m["trend"]]
-
-
 def _location_phrase(loc):
     """'Winterthur, Switzerland' / 'near Reno, Nevada, United States' / 'Japan'; None without a country."""
     if not loc or not loc.get("country"):
@@ -509,12 +496,9 @@ def _location_phrase(loc):
     return f"{'' if loc['within_place'] else 'near '}{loc['place']}, {tail}"
 
 
-CAPTION_KEYS = ("caption", "caption_no_motion")
-
-
-def caption(d, ego_motion=True):
-    """One short paragraph from a describe_route record. ego_motion=False leaves out everything about how the ego car
-    moves: its speed, accelerating / braking, and whether it stands still."""
+def caption(d):
+    """One short paragraph from a describe_route record. It says nothing about how the ego car moves (speed,
+    accelerating / braking, standing still): only the place, the road and what lies ahead."""
     m, out = d["maneuver"], []
     unit = d["speed_unit"]
     loc = _location_phrase(d.get("location"))
@@ -526,8 +510,7 @@ def caption(d, ego_motion=True):
         out.append("No mapped road near the path.")
     else:
         first = d["roads"][0]
-        lead = "The ego vehicle is on a " if d["moving"] or not ego_motion else "The ego vehicle is standing on a "
-        out.append(lead + _road_phrase(first, unit) + ".")
+        out.append("The ego vehicle is on a " + _road_phrase(first, unit) + ".")
         shown = _road_phrase(first, unit)
         for s in d["roads"][1:]:
             phrase = _road_phrase(s, unit)
@@ -537,9 +520,6 @@ def caption(d, ego_motion=True):
                 shown = phrase
                 where = _where(s["dist_start_m"], "After about")
                 out.append(f"{where[0].upper()}{where[1:]} it is on a {_road_phrase(s, unit)}.")
-    motion = _motion_phrase(d) if d["moving"] and ego_motion else None
-    if motion:
-        out.append(motion)
     if m["kind"] == "straight":
         out.append("It goes straight.")
     elif m["kind"] == "slight":
