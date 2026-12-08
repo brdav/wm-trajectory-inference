@@ -2,6 +2,7 @@
 import json
 
 import numpy as np
+import pytest
 
 from natix_reality.ego.results import load_result_npz, save_result_npz
 
@@ -54,6 +55,7 @@ def test_metric_scale_fields_added_by_integration(tmp_path):
 
 def test_point_cloud_round_trip(tmp_path):
     """The PCD written for the depth-based scale is read back by the depth-scale stage."""
+    pytest.importorskip("torch")                       # the module of write_pcd imports torch
     from natix_reality.ego.depth_scale import read_pcd_xyz
     from natix_reality.ego.odometry.map import write_pcd
 

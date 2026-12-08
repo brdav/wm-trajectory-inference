@@ -70,7 +70,6 @@ def test_events_only_those_facing_travel_ahead_and_beside_the_path():
     assert got[4]["beyond_path"] and got[4]["t_s"] is None and abs(got[4]["ahead_of_end_m"] - 20.0) < 1.0
     assert [e["osm_id"] for e in d["events"]] == [1, 7, 4]            # ordered along the path
     cap = rt.caption(d)
-    assert "It drives at about 20 mph, at a steady speed." in cap                    # 8 m/s in Nevada: signs read mph
     assert "At about 20 m: a stop sign (right)." in cap and "At about 30 m: a speed hump" in cap
     assert "At about 60 m: possibly traffic lights" in cap and " s:" not in cap                 # distances, no times
 

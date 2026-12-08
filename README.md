@@ -83,7 +83,7 @@ folder and a small manifest (see `slurm/ego_odometry.sbatch`).
 
 ## Tests
 
-`python -m pytest tests` runs the CPU tests (synthetic data, a few seconds). Changes to the visual odometry, the GPS
+`python -m pytest tests` runs the CPU tests (synthetic data, a few seconds; GitHub Actions runs them with `ruff check .` on every push; the few tests that need torch skip themselves without it). Changes to the visual odometry, the GPS
 step or the renderers need a run on a few recordings before and after; `tests/compare_results.py` compares the working
 `result.npz` of two runs.
 
