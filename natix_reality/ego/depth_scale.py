@@ -40,13 +40,12 @@ from pathlib import Path
 
 import numpy as np
 
-# open3d fails to load in the container ("cannot allocate memory in static TLS block") unless this is set before the
-# worker processes are spawned.
-os.environ.setdefault("GLIBC_TUNABLES", "glibc.rtld.optional_static_tls=4000000")
-
 from natix_reality.config import DEPTH_SCALE  # noqa: E402
 from natix_reality.paths import DATASET_ROOT, PIPELINE_DIR  # noqa: E402
 
+# node-local scratch for the frames and the temporary dense point cloud (~0.5 GB per recording)
+SCRATCH_DIR = "/dev/shm/natix_reality_depth_scale"
+FFMPEG_THREADS = 0
 DEFAULT_WORK_DIR = os.path.join(os.environ.get("SCRATCH", "/tmp"), "natix_metric_scale_work")
 MANIFEST_NAME = "manifest_metric_scale.jsonl"
 
@@ -207,14 +206,14 @@ def worker(gpu_id, cfg, job_q, res_q):
     # the default SLAM settings of the batch run
     params = SlamParams()
     model = pipeline.load_model(params, "cuda")
-    metric_model = DepthAnything3.from_pretrained(cfg["metric_checkpoint"]).to("cuda")
+    metric_model = DepthAnything3.from_pretrained(DEPTH_SCALE.model).to("cuda")
 
     while True:
         job = job_q.get()
         if job is None:
             break
         t0 = time.time()
-        work_dir = Path(cfg["scratch_dir"]) / "work" / job["rel"]
+        work_dir = Path(SCRATCH_DIR) / "work" / job["rel"]
         res = {"video_path": job["video_path"], "gpu": gpu_id}
         try:
             video = Path(job["video_path"])
@@ -224,7 +223,7 @@ def worker(gpu_id, cfg, job_q, res_q):
             }
             if rec["camera_meta"] is None:
                 raise RuntimeError("no_calibration: no usable FIXED_METADATA.json for this recording")
-            rec, err = frame_prep.extract_one(rec, cfg["fps"], cfg["ffmpeg_threads"])
+            rec, err = frame_prep.extract_one(rec, cfg["fps"], FFMPEG_THREADS)
             if err:
                 raise RuntimeError(f"frame extraction failed: {err}")
             if rec.get("fixed_intrinsics_str") is None:
@@ -239,14 +238,14 @@ def worker(gpu_id, cfg, job_q, res_q):
             frame_ids, slam_poses = z["frame_ids"], z["slam_poses"]
             fx, fy, cx, cy, w, h = (float(x) for x in rec["fixed_intrinsics_str"].split(","))
             map1, map2, roi = load_undistort_maps(rec["undistort_maps_path"])
-            points = read_pcd_xyz(work_dir / "result_points.pcd", cfg["pcd_stride"])
+            points = read_pcd_xyz(work_dir / "result_points.pcd", DEPTH_SCALE.pcd_stride)
             stats, per_frame = estimate_scale(
                 slam_poses, frame_ids, points, rec["frames_dir"], (fx, fy, cx, cy, w, h),
-                (map1, map2, roi, undistort_frame), metric_model, cfg["n_frames"])
+                (map1, map2, roi, undistort_frame), metric_model, DEPTH_SCALE.n_frames)
 
             # the estimator settings are stored with the scale (integrate_depth_scale)
-            stats.update(model=cfg["metric_checkpoint"], n_frames_requested=cfg["n_frames"],
-                         pcd_stride=cfg["pcd_stride"], process_res=504)
+            stats.update(model=DEPTH_SCALE.model, n_frames_requested=DEPTH_SCALE.n_frames,
+                         pcd_stride=DEPTH_SCALE.pcd_stride, process_res=504)
             metric_poses = slam_poses.copy()
             metric_poses[:, :3, 3] *= stats["scale"]
             final_dir = Path(cfg["work_dir"]) / job["rel"]
@@ -282,14 +281,7 @@ def main():
                     help="Also retry recordings that previously failed (ok=false in the output manifest)")
     ap.add_argument("--num_gpus", type=int, default=4)
     ap.add_argument("--workers_per_gpu", type=int, default=1)
-    ap.add_argument("--cpu_threads_per_worker", type=int, default=None)
-    ap.add_argument("--ffmpeg_threads", type=int, default=0)
     ap.add_argument("--fps", type=float, default=10.0, help="Must match the fps of the batch run")
-    ap.add_argument("--n_frames", type=int, default=50, help="Keyframes per recording to compare depth on")
-    ap.add_argument("--pcd_stride", type=int, default=3, help="Use every Nth point of the dense cloud")
-    ap.add_argument("--metric_checkpoint", default=DEPTH_SCALE.model)
-    ap.add_argument("--scratch_dir", default="/dev/shm/natix_reality_depth_scale",
-                    help="Node-local scratch for frames and the temporary dense point cloud (~0.5 GB per recording)")
     args = ap.parse_args()
 
     jobs = select_recordings(args)
@@ -304,7 +296,7 @@ def main():
     job_q, res_q = ctx.Queue(), ctx.Queue()
     n_workers = args.num_gpus * args.workers_per_gpu
     cfg = dict(vars(args))
-    cfg["cpu_threads"] = args.cpu_threads_per_worker or max(1, (os.cpu_count() or 1) // (n_workers + 1))
+    cfg["cpu_threads"] = max(1, (os.cpu_count() or 1) // (n_workers + 1))
     for job in jobs:
         job_q.put(job)
     for _ in range(n_workers):

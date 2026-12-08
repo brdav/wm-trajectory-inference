@@ -17,12 +17,12 @@ Architecture:
     or its result.npz inside its session zip (natix_reality/ego/pack_sessions.py). A run that hits the
     wall-time limit can therefore simply be resubmitted.
   - GPS fusion (natix_reality/ego/gps_osm/fusion.py) runs for recordings with a sibling FRONT_*.csv
-    (same basename); disable it with --no-gps_fusion.
+    (same basename).
 
 Camera intrinsics: a recording with a valid sibling FIXED_METADATA.json (natix_reality/ego/frames.py) is
 undistorted in memory by the odometry pipeline and the rectified intrinsics are fixed in the SLAM.
 Otherwise the raw frames are used and the SLAM self-calibrates one shared intrinsics set per recording.
-overlapping_window_size and ref_view_strategy keep the SlamParams defaults.
+The SLAM settings are the SlamParams defaults (natix_reality/ego/odometry/params.py).
 
 Every outcome (ok, failed, worker died, extraction failed) is appended as one JSON row to the run log.
 """
@@ -39,10 +39,6 @@ import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-# open3d can fail to load in the container with "cannot allocate memory in static TLS block". glibc reads
-# GLIBC_TUNABLES when a process starts, so it must be set here, before the GPU worker processes are spawned.
-os.environ.setdefault("GLIBC_TUNABLES", "glibc.rtld.optional_static_tls=4000000")
-
 from natix_reality.ego.frames import extract_one, resolve_camera_meta  # noqa: E402
 from natix_reality.ego.odometry.params import SlamParams  # noqa: E402
 from natix_reality.ego.session_pack import session_zip_path  # noqa: E402
@@ -51,6 +47,11 @@ from natix_reality.osm.regions import region_candidates  # noqa: E402
 from natix_reality.paths import DATASET_ROOT, SEGMENT_MANIFEST, TRAJ_ROOT, runs_manifest  # noqa: E402
 from natix_reality.segments import source_videos  # noqa: E402
 
+# Frames go to node-local memory, not under the shared output filesystem: writing and deleting hundreds of small files
+# per recording there would exhaust its inode budget.
+SCRATCH_DIR = "/dev/shm/natix_reality_frames"
+FFMPEG_THREADS = 0           # ffmpeg -threads for decoding (0 = auto)
+GPS_MAX_DT = 0.5             # s, largest time gap between a keyframe and the GPS fix it is matched to
 _WORKER_THREAD_VARS = ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS",
                        "NUMEXPR_NUM_THREADS", "VECLIB_MAXIMUM_THREADS")
 
@@ -137,22 +138,20 @@ def recordings_to_process(dataset_root, out_root, scratch_dir, countries, limit,
 
 # -- GPU worker process ---------------------------------------------------------------------------
 
-def _gps_inputs(job, gps_fusion):
-    """(gps_csv, region extract, fallback extracts) for run_video; all None when fusion is off or the
-    recording has no sibling CSV."""
+def _gps_inputs(job):
+    """(gps_csv, region extract, fallback extracts) for run_video; all None when the recording has no sibling CSV."""
     gps_csv = region = fallback = None
-    if gps_fusion:
-        sibling_csv = job["video_path"].with_suffix(".csv")
-        if sibling_csv.exists():
-            gps_csv = str(sibling_csv)
-            if job.get("osm_region_pbf_path"):
-                region = str(job["osm_region_pbf_path"])
-            if job.get("osm_fallback_region_pbf_paths"):
-                fallback = [str(p) for p in job["osm_fallback_region_pbf_paths"]]
+    sibling_csv = job["video_path"].with_suffix(".csv")
+    if sibling_csv.exists():
+        gps_csv = str(sibling_csv)
+        if job.get("osm_region_pbf_path"):
+            region = str(job["osm_region_pbf_path"])
+        if job.get("osm_fallback_region_pbf_paths"):
+            fallback = [str(p) for p in job["osm_fallback_region_pbf_paths"]]
     return gps_csv, region, fallback
 
 
-def gpu_worker(gpu_id, run_cfg, job_queue, result_queue, keep_frames, gps_fusion, cpu_threads):
+def gpu_worker(gpu_id, params, fps, job_queue, result_queue, cpu_threads):
     """Worker process: load the model once, then process jobs from job_queue until a None arrives."""
     os.environ["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
     # Without a cap every worker sizes its thread pools off the node's full core count, and many workers
@@ -165,7 +164,7 @@ def gpu_worker(gpu_id, run_cfg, job_queue, result_queue, keep_frames, gps_fusion
     from natix_reality.ego.odometry import pipeline
     torch.set_num_threads(cpu_threads)
 
-    model = pipeline.load_model(run_cfg["params"], "cuda")
+    model = pipeline.load_model(params, "cuda")
 
     while True:
         t_wait = time.time()
@@ -188,17 +187,16 @@ def gpu_worker(gpu_id, run_cfg, job_queue, result_queue, keep_frames, gps_fusion
                 print(f"[WARN] {recording_id}: undistortion failed, using raw frames with shared "
                       f"intrinsics instead:\n{job['undistort_warning']}", file=sys.stderr, flush=True)
 
-            gps_csv, region_pbf, fallback_pbfs = _gps_inputs(job, gps_fusion)
+            gps_csv, region_pbf, fallback_pbfs = _gps_inputs(job)
             gps_fusion_info = pipeline.run_video(
-                run_cfg["params"], model, job["image_folder"], str(out_dir / "result.npz"), str(video_path),
-                run_cfg["extraction_fps"], fixed_intrinsics=job["fixed_intrinsics_str"],
+                params, model, job["image_folder"], str(out_dir / "result.npz"), str(video_path),
+                fps, fixed_intrinsics=job["fixed_intrinsics_str"],
                 shared_intrinsics=job["fixed_intrinsics_str"] is None,
                 undistort_maps_path=job.get("undistort_maps_path"),
                 gps_csv=gps_csv, osm_region_pbf_path=region_pbf, osm_fallback_region_pbf_paths=fallback_pbfs,
-                gps_max_dt=run_cfg["gps_max_dt"])
+                gps_max_dt=GPS_MAX_DT)
 
-            if not keep_frames:
-                shutil.rmtree(frames_dir.parent, ignore_errors=True)
+            shutil.rmtree(frames_dir.parent, ignore_errors=True)
 
             result_queue.put({"video_path": recording_id, "gpu": gpu_id, "pid": pid, "ok": True,
                               "seconds": time.time() - t0,
@@ -215,10 +213,10 @@ class BatchRun:
     """One batch run: frames are extracted on a thread pool, fed to the GPU worker processes, and every outcome
     is appended to <run_log_dir>/_pipeline/ego_runs.jsonl."""
 
-    def __init__(self, args, recordings, run_cfg, run_log_dir):
+    def __init__(self, args, recordings, params, run_log_dir):
         self.args = args
         self.recordings = recordings
-        self.run_cfg = run_cfg
+        self.params = params
         self.run_log_path = Path(runs_manifest(run_log_dir))
         self.done = 0
         self.submitted = 0  # recordings submitted for extraction so far
@@ -240,12 +238,12 @@ class BatchRun:
         self.result_queue = ctx.Queue()
         total_workers = args.num_gpus * args.workers_per_gpu
         # leave one worker's share of the cores to the ffmpeg extraction pool
-        cpu_threads = args.cpu_threads_per_worker or max(1, (os.cpu_count() or 1) // (total_workers + 1))
+        cpu_threads = max(1, (os.cpu_count() or 1) // (total_workers + 1))
         print(f"Capping each of {total_workers} GPU worker processes to {cpu_threads} CPU threads "
               f"(OMP/MKL/OpenBLAS/torch)", flush=True)
         self.workers = [
-            ctx.Process(target=gpu_worker, args=(gpu_id, self.run_cfg, self.job_queue, self.result_queue,
-                                                 args.keep_frames, args.gps_fusion, cpu_threads))
+            ctx.Process(target=gpu_worker, args=(gpu_id, self.params, args.fps, self.job_queue,
+                                                 self.result_queue, cpu_threads))
             for gpu_id in range(args.num_gpus)
             for _ in range(args.workers_per_gpu)
         ]
@@ -316,7 +314,7 @@ class BatchRun:
             for recording in self.recordings:
                 self.extract_slot.acquire()
                 self.submitted += 1
-                pool.submit(extract_one, self._tap(recording), self.args.fps, self.args.ffmpeg_threads) \
+                pool.submit(extract_one, self._tap(recording), self.args.fps, FFMPEG_THREADS) \
                     .add_done_callback(lambda fut: self.extract_done_q.put(fut.result()))
         except BaseException:
             self.feeder_error = traceback.format_exc()
@@ -362,13 +360,13 @@ class BatchRun:
         self.run_log_path.parent.mkdir(parents=True, exist_ok=True)
         self.run_log = open(self.run_log_path, "a")
 
-        lookahead = args.extract_lookahead or max(4, 2 * len(self.workers))
+        lookahead = max(4, 2 * len(self.workers))
         # Recordings extracted but not yet finished by a GPU worker. Acquired before a recording is submitted
         # for extraction, released when its worker finishes or its extraction fails.
         self.extract_slot = threading.Semaphore(lookahead)
 
         print(f"Extracting frames with {args.num_extract_workers} workers "
-              f"(ffmpeg_threads={args.ffmpeg_threads} each), "
+              f"(ffmpeg_threads={FFMPEG_THREADS} each), "
               f"feeding {len(self.workers)} GPU workers ({args.num_gpus} GPUs x {args.workers_per_gpu}, "
               f"extract_lookahead={lookahead})...", flush=True)
 
@@ -414,29 +412,7 @@ def build_arg_parser():
                    help="GPU worker processes sharing each GPU (total = num_gpus * workers_per_gpu). "
                         "Each worker holds its own model copy, so mind the GPU memory")
     p.add_argument("--num_extract_workers", type=int, default=64, help="Concurrent ffmpeg extraction workers")
-    p.add_argument("--cpu_threads_per_worker", type=int, default=None,
-                   help="OMP/MKL/OpenBLAS/torch thread cap per GPU worker. "
-                        "Default: max(1, cpu_count // (num_gpus * workers_per_gpu + 1))")
-    p.add_argument("--extract_lookahead", type=int, default=None,
-                   help="Max recordings extracted but not yet processed by a GPU worker, which bounds the "
-                        "frames held in --scratch_dir. Default: max(4, 2 * num_gpus * workers_per_gpu)")
-    p.add_argument("--ffmpeg_threads", type=int, default=0, help="ffmpeg -threads for decoding (0 = auto)")
-    p.add_argument("--keep_frames", action="store_true",
-                   help="Keep the extracted frames after a recording's trajectory is saved")
-    p.add_argument("--scratch_dir", default="/dev/shm/natix_reality_frames",
-                   help="Node-local scratch directory for the extracted frames (deliberately not under "
-                        "--out_root, see recordings_to_process)")
-    p.add_argument("--gps_fusion", action=argparse.BooleanOptionalAction, default=True,
-                   help="Also align each trajectory to the road network using the sibling GPS CSV")
     p.add_argument("--force", action="store_true", help="Reprocess recordings even if they are already done")
-    # SLAM settings (SlamParams); overlapping_window_size and ref_view_strategy are not flags
-    d = SlamParams()
-    p.add_argument("--da3_checkpoint", default=d.da3_checkpoint)
-    p.add_argument("--submap_size", type=int, default=d.submap_size)
-    p.add_argument("--min_disparity", type=float, default=d.min_disparity)
-    p.add_argument("--conf_threshold", type=float, default=d.conf_threshold)
-    p.add_argument("--lc_thres", type=float, default=d.lc_thres)
-    p.add_argument("--gps_max_dt", type=float, default=0.5)
     p.add_argument("--osm_extracts_dir", type=str, default=None,
                    help="Directory of pre-downloaded OSM region extracts, one per country (and US state), "
                         "see natix_reality/osm/download_extracts.py. A recording without a matching "
@@ -447,15 +423,9 @@ def build_arg_parser():
 def main():
     args = build_arg_parser().parse_args()
     osm_extracts_dir = args.osm_extracts_dir or str(Path(args.out_root) / "_osm_extracts")
-    recordings = recordings_to_process(args.dataset_root, args.out_root, args.scratch_dir, args.countries,
+    recordings = recordings_to_process(args.dataset_root, args.out_root, SCRATCH_DIR, args.countries,
                                        args.limit, args.force, osm_extracts_dir, args.segment_manifest)
-    run_cfg = dict(
-        params=SlamParams(
-            da3_checkpoint=args.da3_checkpoint, submap_size=args.submap_size, min_disparity=args.min_disparity,
-            conf_threshold=args.conf_threshold, lc_thres=args.lc_thres),
-        extraction_fps=args.fps, gps_max_dt=args.gps_max_dt,
-    )
-    BatchRun(args, recordings, run_cfg, Path(args.out_root)).run()
+    BatchRun(args, recordings, SlamParams(), Path(args.out_root)).run()
 
 
 if __name__ == "__main__":

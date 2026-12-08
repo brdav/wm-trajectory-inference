@@ -40,6 +40,8 @@ class DepthScale:
     max_depth_m: float = 80.0                # farther points are ignored
     bottom_crop_fraction: float = 0.85       # ignore the bottom 15 % of the image (the hood)
     min_frames: int = 1                      # usable frames needed for a scale
+    n_frames: int = 50                       # keyframes per recording to compare depth on
+    pcd_stride: int = 3                      # every Nth point of the dense cloud of the odometry is used
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ class MapImages:
     """Map images and road-topology descriptions (natix_reality.map_images, natix_reality.road_topology)."""
     resolution_m_per_px: float = 0.5
     horizon_s: float = 5.0                   # length of the path drawn on the map
+    max_per_recording: int = 100             # images per recording at most
     max_mean_deviation_m: float = 6.0        # a segment is skipped if the mean ...
     max_max_deviation_m: float = 12.0        # ... or the maximum distance to the map-matched path is above this
 

@@ -30,7 +30,7 @@ Input: the working result.npz files in the session zips under --traj_root (and t
 the length check). Output: one CSV row per recording (column `recording` = path of the video relative to the dataset
 root) plus `<out>.config.json` with the thresholds and the route counts. CPU only.
 
-Usage:  python -m natix_reality.ego.quality --out qc.csv [--workers 32] [--limit_zips N]
+Usage:  python -m natix_reality.ego.quality --out qc.csv [--workers 32]
 """
 import argparse
 import dataclasses
@@ -205,11 +205,10 @@ def main():
     ap.add_argument("--out", default=str(TRAJ_ROOT / "_pipeline" / "qc.csv"),
                     help="Output CSV, one row per recording")
     ap.add_argument("--workers", type=int, default=32)
-    ap.add_argument("--limit_zips", type=int, default=None, help="testing")
     args = ap.parse_args()
 
     TRAJ_ROOT = Path(args.traj_root)  # set before the worker pool forks
-    zips = sorted(TRAJ_ROOT.rglob("*.zip"))[:args.limit_zips]
+    zips = sorted(TRAJ_ROOT.rglob("*.zip"))
     print(f"{len(zips)} zips")
     rows = []
     with Pool(args.workers) as pool:

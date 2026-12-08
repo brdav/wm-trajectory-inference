@@ -26,7 +26,7 @@ One line per session is appended to <pipeline_dir>/integration_log.jsonl (read b
 
 Usage:
     python3 -m natix_reality.ego.integrate_depth_scale --work_dir <work_dir> --traj_root <traj_root> [--dry_run]
-        [--countries Austria] [--limit_sessions 2] [--workers 16]
+        [--countries Austria] [--workers 16]
 """
 import argparse
 import copy
@@ -231,14 +231,13 @@ def main():
     ap.add_argument("--traj_root", default=TRAJ_ROOT)
     ap.add_argument("--countries", nargs="*", default=None)
     ap.add_argument("--pipeline_dir", default=PIPELINE_DIR, help="Where integration_log.jsonl goes")
-    ap.add_argument("--limit_sessions", type=int, default=None)
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--dry_run", action="store_true")
     ap.add_argument("--force", action="store_true", help="Redo recordings that already have metric_scale")
     args = ap.parse_args()
 
     by_session = find_recordings(args.work_dir, set(args.countries) if args.countries else None)
-    sessions = sorted(by_session)[:args.limit_sessions]
+    sessions = sorted(by_session)
     print(f"{sum(len(by_session[s]) for s in sessions)} recordings in {len(sessions)} sessions"
           f"{' (DRY RUN)' if args.dry_run else ''}", flush=True)
 

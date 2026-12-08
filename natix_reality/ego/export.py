@@ -19,7 +19,7 @@ The status of a recording follows the processing steps of the paper:
   static   the vehicle barely moved
   failed   no usable trajectory (`failure_reason` says why)
 
-Usage:  python3 -m natix_reality.ego.export [--dry_run] [--limit_sessions N]
+Usage:  python3 -m natix_reality.ego.export [--dry_run]
 """
 import argparse
 import csv
@@ -301,7 +301,7 @@ def update_row(r, qc_row, qc_version, gps, metric_rec, integ_state, mismatched):
                                "failed" if entry.get("status") else "none")
 
 
-def compute_gps_scales(rows, traj_root, workers, limit_sessions):
+def compute_gps_scales(rows, traj_root, workers):
     """GPS scale per recording id (fused / visual-odometry path length), read from the session zips."""
     by_session = defaultdict(list)
     for r in rows:
@@ -310,7 +310,7 @@ def compute_gps_scales(rows, traj_root, workers, limit_sessions):
             session, inner = split_recording_id(r["video_path"])
             if session:
                 by_session[session].append((r["video_path"], inner))
-    sessions = sorted(by_session)[:limit_sessions]
+    sessions = sorted(by_session)
     print(f"{len(rows)} rows; computing GPS scale for {sum(len(by_session[s]) for s in sessions)} recordings "
           f"in {len(sessions)} session zips...", flush=True)
     gps_scale = {}
@@ -434,7 +434,6 @@ def main():
                     help="log of integrate_depth_scale; recordings it skipped as 'mismatch' get no depth scale")
     ap.add_argument("--qc_csv", default=f"{PIPELINE_DIR}/qc.csv", help="output of natix_reality.ego.quality")
     ap.add_argument("--workers", type=int, default=16)
-    ap.add_argument("--limit_sessions", type=int, default=None, help="testing: export only the first N sessions")
     ap.add_argument("--dry_run", action="store_true", help="print the summary; write nothing")
     args = ap.parse_args()
 
@@ -448,7 +447,7 @@ def main():
             qc_cfg = json.load(f)
     integ = integration_status(args.integration_log)
     mismatched = {c for c, v in integ.items() if v["state"] == "mismatch"}
-    gps_scale = compute_gps_scales(rows, args.traj_root, args.workers, args.limit_sessions)
+    gps_scale = compute_gps_scales(rows, args.traj_root, args.workers)
 
     sources = Counter(
         update_row(r, qc.get(r["video_path"]), qc_cfg.get("qc_version"), gps_scale.get(r["video_path"]),
@@ -467,7 +466,7 @@ def main():
             session, inner = split_recording_id(r["video_path"])
             if session:
                 by_session[session].append((r["video_path"], inner, status_of[r["video_path"]]))
-    sessions = sorted(by_session)[:args.limit_sessions]
+    sessions = sorted(by_session)
     errors = {}
     with ProcessPoolExecutor(args.workers) as pool:
         jobs = [(s, by_session[s], args.traj_root, args.release_root) for s in sessions]

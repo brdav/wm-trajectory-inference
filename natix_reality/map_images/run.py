@@ -12,9 +12,9 @@ the path driven over [t0, t0 + horizon] drawn on top. The path (--path) is
 Both are drawn the same way (violet, one car wide, white halo, a dot per second, an arrowhead). The map is rotated to
 the direction of the estimated motion for both and centred on the start of the path.
 
-Consistency gate (--max-snippet-error-m, --max-snippet-max-error-m): over the five seconds that are drawn, the estimated
+Consistency gate: over the five seconds that are drawn, the estimated
 and the map-matched positions are compared at the same times. If their mean (or maximum) distance exceeds the threshold
-(6 / 12 m by default, see natix_reality/config.py), the segment is skipped as unplottable: no image is written and the
+(6 / 12 m, see natix_reality/config.py), the segment is skipped as unplottable: no image is written and the
 segment is recorded in unplottable.jsonl with its errors. A recording whose route cannot be used for the check (for
 example after a reversal) is unplottable as well.
 
@@ -192,33 +192,31 @@ def process_recording(row, segments, opts, files, texts):
 
     n_made = 0
     for seg in segments:
-        if n_made >= opts["max_per_recording"]:
+        if n_made >= MAP_IMAGES.max_per_recording:
             break
         t0 = float(seg["start_s"])                               # start frame of the segment, on the video's own clock
-        hz = opts["horizon"]
+        hz = MAP_IMAGES.horizon_s
         if t0 < ego.t_first - 1e-6 or t0 + hz > ego.t_last + 1e-6:
             skipped["outside_pose_range"] += 1                   # the poses do not cover the segment's window
             continue
         tau = t0 + np.linspace(0.0, hz, int(round(hz * TICKS_PER_S)) + 1)
-        err_mean = err_max = None
         lon_s, lat_s = ego.to_ll.transform(*ego.predicted(tau[:1])[0])
         if not renderer.has_data(lat_s, lon_s):                  # before the gate: not-prepared is not a bad fit
             skipped["no_map_data"] += 1
             continue
-        if opts["gate_mean"] > 0:
-            if not ego.route_ok:
-                skipped["unplottable_no_route"] += 1
-                unplottable.append(dict(recording=row["recording"], segment_id=seg["segment_id"], t0_s=round(t0, 2),
-                                        reason="no_usable_route"))
-                continue
-            d = np.hypot(*(ego.predicted(tau) - ego.map_matched(tau)).T)
-            err_mean, err_max = float(d.mean()), float(d.max())
-            if err_mean > opts["gate_mean"] or err_max > opts["gate_max"]:
-                skipped["unplottable_snippet_error"] += 1
-                unplottable.append(dict(recording=row["recording"], segment_id=seg["segment_id"], t0_s=round(t0, 2),
-                                        reason="snippet_error", err_mean_m=round(err_mean, 2),
-                                        err_max_m=round(err_max, 2)))
-                continue
+        if not ego.route_ok:
+            skipped["unplottable_no_route"] += 1
+            unplottable.append(dict(recording=row["recording"], segment_id=seg["segment_id"], t0_s=round(t0, 2),
+                                    reason="no_usable_route"))
+            continue
+        d = np.hypot(*(ego.predicted(tau) - ego.map_matched(tau)).T)
+        err_mean, err_max = float(d.mean()), float(d.max())
+        if err_mean > MAP_IMAGES.max_mean_deviation_m or err_max > MAP_IMAGES.max_max_deviation_m:
+            skipped["unplottable_snippet_error"] += 1
+            unplottable.append(dict(recording=row["recording"], segment_id=seg["segment_id"], t0_s=round(t0, 2),
+                                    reason="snippet_error", err_mean_m=round(err_mean, 2),
+                                    err_max_m=round(err_max, 2)))
+            continue
         if option == "map_matched":
             path = ego.map_matched(tau)
             # one heading source for both options (the estimated motion = where the camera actually points), so that
@@ -260,8 +258,8 @@ def process_recording(row, segments, opts, files, texts):
             mean_speed_kmh=round(length / hz * 3.6, 1), path_drawn=trajectory is not None,
             n_features=o["n_features"], path_turn_deg=_turn_deg(path),
             map_match_error_mean_m=(row.get("map_match_error_m") or {}).get("mean"),
-            snippet_err_mean_m=None if err_mean is None else round(err_mean, 2),
-            snippet_err_max_m=None if err_max is None else round(err_max, 2),
+            snippet_err_mean_m=round(err_mean, 2),
+            snippet_err_max_m=round(err_max, 2),
             caption=text))
         n_made += 1
     return records, skipped, unplottable
@@ -348,19 +346,7 @@ def main():
     ap.add_argument("--release-root", default=RELEASE_ROOT, help="folder with the release session zips")
     ap.add_argument("--countries", nargs="*", help="e.g. Switzerland Japan 'United States'")
     ap.add_argument("--limit-recordings", type=int, help="process only the first N recordings (in a stable hash order)")
-    ap.add_argument("--max-snippet-error-m", type=float, default=MAP_IMAGES.max_mean_deviation_m,
-                    help="mean estimated-vs-map-matched distance over the drawn 5 s above which a segment is skipped "
-                         "(<= 0 disables the gate)")
-    ap.add_argument("--max-snippet-max-error-m", type=float, default=MAP_IMAGES.max_max_deviation_m,
-                    help="same, for the maximum distance")
-    ap.add_argument("--horizon", type=float, default=MAP_IMAGES.horizon_s, help="seconds of path")
-    ap.add_argument("--max-per-recording", type=int, default=100, help="maximum number of images per recording")
-    ap.add_argument("--res", type=float, default=MAP_IMAGES.resolution_m_per_px, help="map resolution in m/pixel")
     ap.add_argument("--workers", type=int, default=8, help="worker processes (each loads its own MapRenderer)")
-    ap.add_argument("--places", help="places parquet of road_topology.places for the city in the text "
-                                     "(default: <osm-data>/_places.parquet if it exists)")
-    ap.add_argument("--roundabouts", help="roundabout way ids of road_topology.places for the text "
-                                          "(default: <osm-data>/_roundabout_ways.parquet if it exists)")
     ap.add_argument("--text-only", action="store_true",
                     help="write only the route text (text.jsonl in every zip, captions in the index), no images")
     ap.add_argument("--no-text", action="store_true", help="skip the route descriptions")
@@ -377,11 +363,11 @@ def main():
     by = _segments_by_recording(a, rows)
     n_segments = sum(len(v) for v in by.values())
     print(f"{len(rows)} recordings selected -> {n_segments} segments in {a.segments}; path={a.path}; "
-          f"horizon={a.horizon}s", flush=True)
+          f"horizon={MAP_IMAGES.horizon_s}s", flush=True)
 
-    def lookup(flag, name):
-        return flag or (str(Path(a.osm_data) / name) if (Path(a.osm_data) / name).exists() else None)
-    places, roundabouts = lookup(a.places, "_places.parquet"), lookup(a.roundabouts, "_roundabout_ways.parquet")
+    def lookup(name):
+        return str(Path(a.osm_data) / name) if (Path(a.osm_data) / name).exists() else None
+    places, roundabouts = lookup("_places.parquet"), lookup("_roundabout_ways.parquet")
     print(f"route text: places {places or 'none (country only)'}; "
           f"roundabouts {roundabouts or 'none (not recognised)'}", flush=True)
     out = Path(a.out)
@@ -390,9 +376,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     if not a.no_text and not a.text_only:
         text_out.mkdir(parents=True, exist_ok=True)
-    opts = dict(text_out=str(text_out), path=a.path, out=a.out, release_root=a.release_root, horizon=a.horizon,
-                gate_mean=a.max_snippet_error_m, gate_max=a.max_snippet_max_error_m,
-                max_per_recording=a.max_per_recording, text=not a.no_text, text_only=a.text_only)
+    opts = dict(text_out=str(text_out), path=a.path, out=a.out, release_root=a.release_root, text=not a.no_text,
+                text_only=a.text_only)
     # one job per session: all selected recordings of a session together (one zip per session)
     by_session = collections.defaultdict(list)
     for r in rows:
@@ -410,7 +395,8 @@ def main():
 
     skipped, n_img = collections.Counter(), 0
     text_index = None if a.text_only or a.no_text else open(text_out / f"index{tag}.jsonl", "a")
-    pool = mp.Pool(a.workers, initializer=_init_worker, initargs=(a.osm_data, a.res, places, roundabouts))
+    pool = mp.Pool(a.workers, initializer=_init_worker,
+                   initargs=(a.osm_data, MAP_IMAGES.resolution_m_per_px, places, roundabouts))
     with open(out / f"index{tag}.jsonl", "a") as index, open(Path(a.out) / f"unplottable{tag}.jsonl", "a") as unplot, \
             open(done_file, "a") as donef, pool:
         for i, (sess, n, sk, recs, unp) in enumerate(pool.imap_unordered(process_session, jobs, chunksize=1), 1):

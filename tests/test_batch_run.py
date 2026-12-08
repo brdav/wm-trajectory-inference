@@ -10,7 +10,7 @@ from natix_reality.ego import batch as batch
 
 
 def make_run(recordings):
-    run = batch.BatchRun(SimpleNamespace(fps=10, ffmpeg_threads=0), recordings, {}, Path("."))
+    run = batch.BatchRun(SimpleNamespace(fps=10), recordings, {}, Path("."))
     run.extract_slot = threading.Semaphore(100)
     return run
 
