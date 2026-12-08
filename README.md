@@ -27,6 +27,9 @@ podman build -t natix_reality .
 enroot import -o natix_reality.sqsh podman://natix_reality
 ```
 
+On some systems `enroot import` exits with status 1 after it has written the file, because the cleanup of its podman step
+fails; the squashfs file is complete, so check that it exists before looking for an error.
+
 Register the squashfs file as a Pyxis environment, `~/.edf/natix_reality.toml` (the job scripts use that name unless
 `EDF_ENV` says otherwise):
 
