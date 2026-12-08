@@ -206,7 +206,10 @@ def _write_tiles(parts, out, tmp):
     out.mkdir(parents=True, exist_ok=True)
     n_tiles = 0
     for d in sorted(tmp.iterdir()):
-        t = pq.read_table(str(d)).sort_by("cell")               # write_dataset leaves the partition column out
+        # write_dataset leaves the partition column out and writes in thread order; the full key makes the rows (and so
+        # the drawing order of the renderer) the same on every run
+        key = ("cell", "kind", "cls", "sub", "osm_id", "layer", "minx", "miny", "maxx", "maxy", "wkb")
+        t = pq.read_table(str(d)).sort_by([(c, "ascending") for c in key])
         writer = None
         cells = t["cell"].to_pylist()
         start = 0
