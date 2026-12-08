@@ -409,7 +409,7 @@ def build_arg_parser():
 
 def main():
     args = build_arg_parser().parse_args()
-    ensure_models()                                         # first run: downloads the pretrained models, once
+    ensure_models((SLAM.da3_checkpoint,))        # first run: downloads the pretrained models, once
     recordings = recordings_to_process(args.dataset_root, args.out_root, SCRATCH_DIR, args.countries,
                                        args.limit, args.force, args.osm_extracts_dir, args.segment_manifest)
     BatchRun(args, recordings, SLAM, Path(args.out_root)).run()

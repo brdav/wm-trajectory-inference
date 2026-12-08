@@ -43,4 +43,4 @@ def test_ensure_models_downloads_nothing_when_everything_is_in_place(tmp_path, m
         raise AssertionError("tried to download")
     monkeypatch.setattr(weights.urllib.request, "urlretrieve", no_network)
     monkeypatch.setattr(weights.subprocess, "run", no_network)
-    weights.ensure_models(hf=False)
+    weights.ensure_models(hf_models=())

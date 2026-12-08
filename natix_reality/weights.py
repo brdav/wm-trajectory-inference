@@ -99,6 +99,8 @@ def fetch_dinov2(hub: Path, trust_existing: bool = False) -> None:
 
 
 def fetch_hf(models) -> None:
+    if not models:
+        return
     from huggingface_hub import snapshot_download
     for model in models:
         try:
@@ -109,15 +111,15 @@ def fetch_hf(models) -> None:
             snapshot_download(model)
 
 
-def ensure_models(hf: bool = True) -> None:
-    """Makes sure the pretrained models are in the model cache, downloading what is missing. Cheap when they are there:
-    files that were put in place are trusted without a checksum. Call it in the main process before workers start."""
+def ensure_models(hf_models=HF_MODELS) -> None:
+    """Makes sure the loop-closure models and the Hugging Face models `hf_models` are in the model cache, downloading
+    what is missing. Cheap when they are there: files that were put in place are trusted without a checksum. Call it in
+    the main process before workers start."""
     hub = hub_dir()
     for name, (url, digest) in CHECKPOINTS.items():
         fetch_checkpoint(url, digest, hub / "checkpoints" / name, trust_existing=True)
     fetch_dinov2(hub, trust_existing=True)
-    if hf:
-        fetch_hf(HF_MODELS)
+    fetch_hf(hf_models)
 
 
 def main() -> None:
