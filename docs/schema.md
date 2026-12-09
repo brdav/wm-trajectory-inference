@@ -1,10 +1,11 @@
 # Ego-trajectory release format
 
-`python -m natix_reality.ego.export` writes, under the release root (`$RELEASE_ROOT`):
+`python -m natix_reality.ego.export` writes, under the trajectory root (`$TRAJ_ROOT`):
 
 ```
 recordings.jsonl      one row per recording
-<session>.zip         one zip per recording session; per placed or depth-scaled recording `<HH-MM-SS>.npz`
+<session>.zip         one zip per recording session; it holds the working data of the processing and, per placed or
+                      depth-scaled recording, the released trajectory `<HH-MM-SS>.npz`
 release_config.json   thresholds and counts that produced the export
 ```
 

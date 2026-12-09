@@ -44,9 +44,8 @@ from pathlib import Path
 import numpy as np
 
 from natix_reality.config import DEPTH_SCALE
-from natix_reality.paths import PIPELINE_DIR, TRAJ_ROOT, WORK_DIR
+from natix_reality.paths import DEPTH_SCALE_DIR, PIPELINE_DIR, TRAJ_ROOT
 
-DEFAULT_WORK_DIR = os.path.join(WORK_DIR, "depth_scale")
 NEW_KEYS = ("metric_scale", "metric_poses", "metric_scale_json")
 MAX_ALIGN_RESID = 0.05  # max |rerun - aligned stored| position residual / path length to transfer a scale
 # Estimator settings of metric_scale_json; the values stored with the scale take precedence.
@@ -224,7 +223,7 @@ def process_session(session, recordings, traj_root, dry_run, force):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--work_dir", default=DEFAULT_WORK_DIR,
+    ap.add_argument("--work_dir", default=DEPTH_SCALE_DIR,
                     help="Per-recording metric_scale.npz files made by depth_scale")
     ap.add_argument("--traj_root", default=TRAJ_ROOT)
     ap.add_argument("--countries", nargs="*", default=None)

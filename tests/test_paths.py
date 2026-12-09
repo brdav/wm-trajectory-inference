@@ -5,10 +5,10 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-NAMES = ["DATA_ROOT", "DATASET_ROOT", "SEGMENT_MANIFEST", "OSM_EXTRACTS", "TRAJ_ROOT", "RELEASE_ROOT", "OSM_DATA",
-         "MAP_IMAGES_ROOT", "AERIAL_ROOT", "MODEL_CACHE", "WORK_DIR", "PIPELINE_DIR"]
-LAYOUT = ("DATA_ROOT", "DATASET_ROOT", "SEGMENT_MANIFEST", "OSM_EXTRACTS", "TRAJ_ROOT", "RELEASE_ROOT", "OSM_DATA",
-          "MAP_IMAGES_ROOT", "AERIAL_ROOT", "MODEL_CACHE", "WORK_DIR")
+NAMES = ["DATA_ROOT", "DATASET_ROOT", "SEGMENT_MANIFEST", "OSM_EXTRACTS", "TRAJ_ROOT",
+         "MAP_IMAGES_ROOT", "OSM_DATA", "AERIAL_ROOT", "MODEL_CACHE", "PIPELINE_DIR"]
+LAYOUT = ("DATA_ROOT", "DATASET_ROOT", "SEGMENT_MANIFEST", "OSM_EXTRACTS", "TRAJ_ROOT",
+          "MAP_IMAGES_ROOT", "OSM_DATA", "AERIAL_ROOT", "MODEL_CACHE")
 
 
 def clean_env(tmp_path, **extra):
@@ -43,16 +43,16 @@ def test_data_root_moves_everything_and_single_locations_can_be_overridden(tmp_p
     env = dict(DATA_ROOT="/d", TRAJ_ROOT="/elsewhere/traj")
     py, sh = from_python(tmp_path, **env), from_bash(tmp_path, **env)
     assert py == sh
-    assert py["RELEASE_ROOT"] == "/d/release" and py["TRAJ_ROOT"] == "/elsewhere/traj"
+    assert py["OSM_DATA"] == "/d/map_images/osm_prepared" and py["TRAJ_ROOT"] == "/elsewhere/traj"
     assert py["PIPELINE_DIR"] == "/elsewhere/traj/_pipeline"
 
 
 def test_env_file_is_read_by_both_and_the_environment_wins(tmp_path):
     env_file = tmp_path / "my.env"
-    env_file.write_text('# a comment\nDATA_ROOT="/from/file"\nRELEASE_ROOT=/release/file\nOSM_DATA=/osm/file\n')
-    kw = dict(ENV_FILE=str(env_file), OSM_DATA="/osm/env")
+    env_file.write_text('# a comment\nDATA_ROOT="/from/file"\nTRAJ_ROOT=/traj/file\nAERIAL_ROOT=/aerial/file\n')
+    kw = dict(ENV_FILE=str(env_file), AERIAL_ROOT="/aerial/env")
     py, sh = from_python(tmp_path, **kw), from_bash(tmp_path, **kw)
     assert py == sh
-    assert py["DATA_ROOT"] == "/from/file" and py["RELEASE_ROOT"] == "/release/file"
-    assert py["OSM_DATA"] == "/osm/env"
+    assert py["DATA_ROOT"] == "/from/file" and py["TRAJ_ROOT"] == "/traj/file"
+    assert py["AERIAL_ROOT"] == "/aerial/env"
     assert py["DATASET_ROOT"] == "/from/file/dataset"

@@ -16,16 +16,16 @@
 #                                              needs_metric_scale, static, ego_failed) -> _pipeline/qc.csv
 #   b. natix_reality.ego.depth_scale           depth-based scale for the recordings without a trusted GPS scale (GPU)
 #   c. natix_reality.ego.integrate_depth_scale merges the depth-based scales into the working result.npz of the zips
-#   d. natix_reality.ego.export                release format: $RELEASE_ROOT/recordings.jsonl + session zips
+#   d. natix_reality.ego.export                release format: $TRAJ_ROOT/recordings.jsonl + a member per recording in the session zips
 #
 # Step a is skipped when its table is newer than the run log (force with RERUN_QC=1). Steps c and d run once step b has
 # nothing left to process. Step b resubmits the job like ego_odometry.sbatch does and skips what it has done, so a
 # resubmitted job continues where the last one stopped; it exits 0 only when nothing is left.
 #
 # Another output folder (e.g. a few recordings in scratch):
-#   sbatch --export=ALL,TRAJ_ROOT=$SCRATCH/out,WORK_DIR=$SCRATCH/work slurm/ego_finalize.sbatch
-# Durable records go to $TRAJ_ROOT/_pipeline, transient per-recording files to $WORK_DIR/depth_scale (can be deleted
-# afterwards).
+#   sbatch --export=ALL,TRAJ_ROOT=$SCRATCH/out slurm/ego_finalize.sbatch
+# The records go to $TRAJ_ROOT/_pipeline; its depth_scale/ holds the per-recording depth scales until they are merged
+# into the session zips (can be deleted afterwards).
 # Retry recordings whose depth scale failed before:  sbatch --export=ALL,EXTRA_ARGS=--retry_failed slurm/ego_finalize.sbatch
 # Stop the chain:  touch $TRAJ_ROOT/_pipeline/STOP
 #
@@ -40,9 +40,8 @@ source "$REPO_DIR/slurm/common.sh"
 QC_CSV="$PIPELINE_DIR/qc.csv"
 EXTRA_ARGS="${EXTRA_ARGS:-}"
 RUN="srun --environment=$EDF_ENV python3 -u -m"
-mkdir -p "$WORK_DIR/depth_scale"
 
-echo "=== $(date -Iseconds) job $SLURM_JOB_ID starting on $SLURMD_NODENAME; TRAJ_ROOT=$TRAJ_ROOT WORK_DIR=$WORK_DIR ==="
+echo "=== $(date -Iseconds) job $SLURM_JOB_ID starting on $SLURMD_NODENAME; TRAJ_ROOT=$TRAJ_ROOT ==="
 
 if [ -n "${RERUN_QC:-}" ] || [ ! -f "$QC_CSV" ] || [ "$PIPELINE_DIR/ego_runs.jsonl" -nt "$QC_CSV" ]; then
     echo "=== $(date -Iseconds) step 2: quality control"

@@ -42,13 +42,12 @@ import numpy as np
 
 from natix_reality.config import DEPTH_SCALE, SLAM
 from natix_reality.ego.gpu_pool import cpu_threads, set_worker_env, start_workers
-from natix_reality.paths import DATASET_ROOT, LOCAL_SCRATCH, PIPELINE_DIR, WORK_DIR
+from natix_reality.paths import DATASET_ROOT, DEPTH_SCALE_DIR, LOCAL_SCRATCH, PIPELINE_DIR
 from natix_reality.weights import ensure_models
 
 # node-local scratch for the frames and the temporary dense point cloud (~0.5 GB per recording)
 SCRATCH_DIR = os.path.join(LOCAL_SCRATCH, "depth_scale")
 FFMPEG_THREADS = 0
-DEFAULT_WORK_DIR = os.path.join(WORK_DIR, "depth_scale")
 MANIFEST_NAME = "manifest_metric_scale.jsonl"
 
 
@@ -267,7 +266,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--pipeline_dir", default=PIPELINE_DIR,
                     help="Durable records: manifest_metric_scale.jsonl (written), integration_log.jsonl (read)")
-    ap.add_argument("--work_dir", default=DEFAULT_WORK_DIR,
+    ap.add_argument("--work_dir", default=DEPTH_SCALE_DIR,
                     help="Transient per-recording metric_scale.npz files that integrate_depth_scale merges into "
                          "result.npz; safe to delete once integrated")
     ap.add_argument("--qc_csv", default=f"{PIPELINE_DIR}/qc.csv", help="Output of natix_reality.ego.quality")

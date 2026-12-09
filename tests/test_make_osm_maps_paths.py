@@ -1,4 +1,4 @@
-"""Recording paths and release-zip loading of natix_reality/map_images/run.py."""
+"""Recording paths and trajectory loading of natix_reality/map_images/run.py."""
 import io
 import zipfile
 

@@ -6,13 +6,11 @@ Everything sits under `DATA_ROOT` (default: `data/` in the current directory):
       dataset/            DATASET_ROOT       input: the videos with their GPS logs and camera metadata
       segments.parquet    SEGMENT_MANIFEST   input: one row per segment
       osm_extracts/       OSM_EXTRACTS       OpenStreetMap extracts, one per country (step 1)
-      trajectories/       TRAJ_ROOT          ego step: per-session zips; `_pipeline/` holds its records
-      release/            RELEASE_ROOT       ego step: the released trajectories (recordings.jsonl + zips)
-      osm_prepared/       OSM_DATA           map-image step: the extracts converted for rendering, places
-      map_images/         MAP_IMAGES_ROOT    maps_<path>/ (images) and text_<path>/ (descriptions)
+      trajectories/       TRAJ_ROOT          ego step: session zips, recordings.jsonl; `_pipeline/`: records
+      map_images/         MAP_IMAGES_ROOT    map-image step: osm_prepared/ (extracts converted for rendering,
+                                             places), maps_predicted/, maps_map_matched/ (images), text_predicted/
       aerial/             AERIAL_ROOT        tiles/ (downloaded orthophotos) and images/ (the crops)
       models/             MODEL_CACHE        pretrained weights (`python -m natix_reality.weights`)
-      work/               WORK_DIR           transient files (depth-scale intermediates)
 
 Each location can be set by an environment variable of the same name, in the shell or in the file `.env` at the root of
 the checkout (`NAME=value` per line; see `.env.example`). The job scripts read the same file (`slurm/paths.sh`
@@ -50,12 +48,10 @@ DATASET_ROOT = _get("DATASET_ROOT", Path(DATA_ROOT) / "dataset")
 SEGMENT_MANIFEST = _get("SEGMENT_MANIFEST", Path(DATA_ROOT) / "segments.parquet")
 OSM_EXTRACTS = _get("OSM_EXTRACTS", Path(DATA_ROOT) / "osm_extracts")
 TRAJ_ROOT = _get("TRAJ_ROOT", Path(DATA_ROOT) / "trajectories")
-RELEASE_ROOT = _get("RELEASE_ROOT", Path(DATA_ROOT) / "release")
-OSM_DATA = _get("OSM_DATA", Path(DATA_ROOT) / "osm_prepared")
 MAP_IMAGES_ROOT = _get("MAP_IMAGES_ROOT", Path(DATA_ROOT) / "map_images")
+OSM_DATA = os.path.join(MAP_IMAGES_ROOT, "osm_prepared")        # the map data converted for rendering
 AERIAL_ROOT = _get("AERIAL_ROOT", Path(DATA_ROOT) / "aerial")
 MODEL_CACHE = _get("MODEL_CACHE", Path(DATA_ROOT) / "models")
-WORK_DIR = _get("WORK_DIR", Path(DATA_ROOT) / "work")
 
 # Node-local scratch (RAM disk where there is one) for extracted video frames: hundreds of small files per recording
 # would exhaust the inode budget of a shared file system.
@@ -64,8 +60,15 @@ LOCAL_SCRATCH = _get("LOCAL_SCRATCH", Path("/dev/shm" if os.path.isdir("/dev/shm
 
 # records of the ego step: run log, quality-control csv, depth-scale manifest, integration log
 PIPELINE_DIR = os.path.join(TRAJ_ROOT, "_pipeline")
+# per-recording depth-scale results (metric_scale.npz) until integrate_depth_scale has merged them into the session zips
+DEPTH_SCALE_DIR = os.path.join(PIPELINE_DIR, "depth_scale")
 # the visual odometry appends one row per processed recording here; the later stages read it
 RUNS_FILE = os.path.join("_pipeline", "ego_runs.jsonl")
+
+
+def recordings_file(traj_root):
+    """Path of the table of the released recordings (written by natix_reality.ego.export) under a trajectory root."""
+    return os.path.join(traj_root, "recordings.jsonl")
 
 
 def runs_manifest(traj_root):

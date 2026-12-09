@@ -22,12 +22,10 @@ export DATASET_ROOT="${DATASET_ROOT:-$DATA_ROOT/dataset}"
 export SEGMENT_MANIFEST="${SEGMENT_MANIFEST:-$DATA_ROOT/segments.parquet}"
 export OSM_EXTRACTS="${OSM_EXTRACTS:-$DATA_ROOT/osm_extracts}"
 export TRAJ_ROOT="${TRAJ_ROOT:-$DATA_ROOT/trajectories}"
-export RELEASE_ROOT="${RELEASE_ROOT:-$DATA_ROOT/release}"
-export OSM_DATA="${OSM_DATA:-$DATA_ROOT/osm_prepared}"
 export MAP_IMAGES_ROOT="${MAP_IMAGES_ROOT:-$DATA_ROOT/map_images}"
+export OSM_DATA="$MAP_IMAGES_ROOT/osm_prepared"          # the map data converted for rendering, in the step folder
 export AERIAL_ROOT="${AERIAL_ROOT:-$DATA_ROOT/aerial}"
 export MODEL_CACHE="${MODEL_CACHE:-$DATA_ROOT/models}"
-export WORK_DIR="${WORK_DIR:-$DATA_ROOT/work}"
 PIPELINE_DIR="$TRAJ_ROOT/_pipeline"
 LOG_DIR="${LOG_DIR:-$REPO_DIR/logs}"                # job logs: the `#SBATCH --output` of the scripts
 

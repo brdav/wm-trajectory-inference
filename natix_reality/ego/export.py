@@ -6,11 +6,12 @@ the working `result.npz` of every recording inside the session zips of --traj_ro
 and the depth-based scale are combined into one decision (which poses to release, with which scale), as described by
 the functions below.
 
-Output under --release_root:
+Output under --traj_root:
   recordings.jsonl       one row per recording (see docs/schema.md)
-  <session>.zip          per placed or depth-scaled recording `<HH-MM-SS>.npz` with `poses` (4x4, metric), `slam_poses`
-                         (up-to-scale visual odometry), `frame_ids`, `extraction_fps` and, for placed recordings, the
-                         map-matched route (`route_wkt`, `snapped`) and the UTM zone (`utm_epsg`) of the poses
+  <session>.zip          the session zip gets, per placed or depth-scaled recording, the member `<HH-MM-SS>.npz` with
+                         `poses` (4x4, metric), `slam_poses` (up-to-scale visual odometry), `frame_ids`,
+                         `extraction_fps` and, for placed recordings, the map-matched route (`route_wkt`, `snapped`)
+                         and the UTM zone (`utm_epsg`) of the poses; the working members stay
   release_config.json    thresholds and counts that produced the export
 
 The status of a recording follows the processing steps of the paper:
@@ -22,12 +23,15 @@ The status of a recording follows the processing steps of the paper:
 Usage:  python3 -m natix_reality.ego.export [--dry_run]
 """
 import argparse
+import copy
 import csv
 import dataclasses
 import io
 import json
 import math
 import os
+import re
+import shutil
 import sys
 import zipfile
 from collections import Counter, defaultdict
@@ -384,13 +388,18 @@ def utm_epsg_of(video_path):
     return load_gps_fixes(str(Path(video_path).with_suffix(".csv")))["utm_crs"].to_epsg()
 
 
+RELEASE_MEMBER = re.compile(r"\d\d-\d\d-\d\d\.npz")      # the members this step writes into a session zip
+
+
 def export_session(args):
-    """Write the release zip of one session. Returns {recording id: error text} for the recordings that failed."""
-    session, items, traj_root, release_root = args  # items: [(recording id, result.npz path in the zip, status)]
+    """Add the release members to the session zip (the zip is rewritten, members of an earlier export are replaced).
+    Returns {recording id: error text} for the recordings that failed."""
+    session, items, traj_root = args  # items: [(recording id, result.npz path in the zip, status)]
     errors = {}
     members = {}
+    zip_path = Path(traj_root) / (session + ".zip")
     try:
-        zf = zipfile.ZipFile(Path(traj_root) / (session + ".zip"))
+        zf = zipfile.ZipFile(zip_path)
     except Exception as e:
         return {cid: f"no working zip: {e}" for cid, _, _ in items}
     with zf:
@@ -403,14 +412,20 @@ def export_session(args):
                 members[inner.split("/")[0] + ".npz"] = buf.getvalue()
             except Exception as e:
                 errors[cid] = f"{type(e).__name__}: {e}"
-    if members:
-        out = Path(release_root) / (session + ".zip")
-        out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_name(out.name + f".tmp-{os.getpid()}")
-        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as zo:
-            for name in sorted(members):
-                zo.writestr(name, members[name])
-        os.replace(tmp, out)
+        if members:
+            tmp = zip_path.with_name(zip_path.name + f".tmp-{os.getpid()}")
+            try:
+                with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as zo:
+                    for info in zf.infolist():
+                        if not RELEASE_MEMBER.fullmatch(info.filename):
+                            zo.writestr(copy.copy(info), zf.read(info.filename))
+                    for name in sorted(members):
+                        zo.writestr(name, members[name])
+                shutil.copymode(zip_path, tmp)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            os.replace(tmp, zip_path)
     return errors
 
 
@@ -427,7 +442,6 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--runs", default=paths.runs_manifest(TRAJ_ROOT), help="run log of the visual odometry")
     ap.add_argument("--traj_root", default=TRAJ_ROOT, help="working output of the earlier stages (session zips)")
-    ap.add_argument("--release_root", default=paths.RELEASE_ROOT)
     ap.add_argument("--metric_manifest", default=METRIC_MANIFEST)
     ap.add_argument("--integration_log", default=INTEGRATION_LOG,
                     help="log of integrate_depth_scale; recordings it skipped as 'mismatch' get no depth scale")
@@ -468,14 +482,14 @@ def main():
     sessions = sorted(by_session)
     errors = {}
     with ProcessPoolExecutor(args.workers) as pool:
-        jobs = [(s, by_session[s], args.traj_root, args.release_root) for s in sessions]
+        jobs = [(s, by_session[s], args.traj_root) for s in sessions]
         for res in pool.map(export_session, jobs, chunksize=4):
             errors.update(res)
     for o, r in zip(out_rows, rows):
         if r["video_path"] in errors:
             o["status"], o["failure_reason"], o["scale"], o["scale_source"] = "failed", "export_error", None, None
             print(f"export error for {o['recording']}: {errors[r['video_path']]}", file=sys.stderr)
-    root = Path(args.release_root)
+    root = Path(args.traj_root)
     root.mkdir(parents=True, exist_ok=True)
     write_jsonl(sorted(out_rows, key=lambda o: o["recording"]), root / "recordings.jsonl")
     cfg = dict(recordings=len(out_rows),

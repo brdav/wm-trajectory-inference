@@ -225,3 +225,31 @@ class TestReleaseNpz:
     def test_static_and_failed_have_no_trajectory(self):
         assert U.release_npz_fields(self.work(), "static", None) is None
         assert U.release_npz_fields(self.work(), "failed", None) is None
+
+
+class TestExportSession:
+    def test_adds_the_release_member_and_keeps_the_working_ones(self, tmp_path, monkeypatch):
+        import io
+        import zipfile
+
+        import numpy as np
+        monkeypatch.setattr(U, "utm_epsg_of", lambda cid: 32632)
+        eye = np.tile(np.eye(4), (2, 1, 1))
+        buf = io.BytesIO()
+        np.savez(buf, frame_ids=np.arange(2), extraction_fps=np.asarray(2.0), slam_poses=eye, fused_poses=eye,
+                 snapped=np.zeros((2, 2)), matched_route_wkt=np.asarray("LINESTRING (0 0, 1 1)"))
+        zp = tmp_path / "S" / "s1.zip"
+        zp.parent.mkdir()
+        with zipfile.ZipFile(zp, "w") as zf:
+            zf.writestr("08-49-52/FRONT_FOLDER/FRONT_x/result.npz", buf.getvalue())
+            zf.writestr("undistort_maps.npz", b"maps")
+            zf.writestr("07-00-00.npz", b"stale")                    # a member of an earlier export
+        item = ("rec", "08-49-52/FRONT_FOLDER/FRONT_x/result.npz", "placed")
+        for _ in range(2):                                            # idempotent
+            assert U.export_session(("S/s1", [item], str(tmp_path))) == {}
+            with zipfile.ZipFile(zp) as zf:
+                assert sorted(zf.namelist()) == ["08-49-52.npz", "08-49-52/FRONT_FOLDER/FRONT_x/result.npz",
+                                                 "undistort_maps.npz"]
+                assert zf.read("undistort_maps.npz") == b"maps"
+                rel = np.load(io.BytesIO(zf.read("08-49-52.npz")))
+                assert int(rel["utm_epsg"]) == 32632 and rel["poses"].shape == (2, 4, 4)

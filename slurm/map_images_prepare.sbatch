@@ -15,7 +15,7 @@
 #
 # A region needs up to about 19 GB of memory; PARALLEL x MEM_PER_REGION must stay below the node memory (450 GB).
 # SRUN_EXTRA="--overlap" runs the script inside an existing allocation (testing).
-# Output ($OSM_DATA):  <region>/tile_<tx>_<ty>.parquet, <region>/_info.json   (region "United States/Nevada" is
+# Output ($MAP_IMAGES_ROOT/osm_prepared):  <region>/tile_<tx>_<ty>.parquet, <region>/_info.json   (region "United States/Nevada" is
 # stored as United States_Nevada), and _regions.json.
 set -u
 REPO_DIR="${REPO_DIR:-$SLURM_SUBMIT_DIR}"
